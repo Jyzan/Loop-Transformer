@@ -17,6 +17,8 @@
 | `models/` | 在服务器本地下载的权重 |
 | `tmp/` | 临时探针与手动传输文件 |
 
+新克隆的仓库可以按需用 `mkdir -p artifacts models tmp` 创建本地目录。
+
 ## 环境
 
 在服务器 VS Code 的 Linux 终端进入仓库根目录。推荐 Python 3.11。先用 `nvidia-smi` 核对驱动、GPU 型号、卡号和空闲容量。CUDA wheel 按服务器驱动选择。清华 Dory 的已知兼容配置使用 vLLM 0.25.1 的 CUDA 12.9 变体，PyTorch 2.11，Transformers 5.14.1。安装后用项目 smoke 检查实际 CUDA、BF16 和 paged FA2 接口。 [PyTorch 安装](https://pytorch.org/get-started/previous-versions/) · [vLLM CUDA 安装](https://docs.vllm.ai/en/stable/getting_started/installation/gpu/)
@@ -49,11 +51,18 @@ python -m scripts.smoke.environment --paged-fa2 --out tmp/environment-dory.json
 
 ## 实验约定
 
-- 从仓库根目录执行 `python runs/<实验名>/main.py ...`。实验目录拥有数据划分、模型、层号、采样和判分口径。先完成该实验的 smoke，再提交正式任务。
-- 独立 seed、策略或分片各用一张卡。队列在启动前检查进程、显存和利用率，按优先级使用空闲的可见卡。显存校准记录 batch、长上下文峰值和吞吐。OOM 可改用较小的已测候选，训练有效 batch 和数据顺序保持一致。
+- 从仓库根目录执行 `python runs/<实验名>/main.py ...`。实验目录拥有数据划分、模型、层号、采样和判分口径。
+- 独立 seed、策略或分片各用一张卡。队列在启动前检查进程、显存和利用率，按优先级使用空闲的可见卡。共享服务器通过 `--gpus` 指定获准使用的卡。
 - 补交有断点的任务时使用同一份冻结协议。每组报告实际 commit、运行配置、选点和配对结果。生成任务区分输出上限、模型上下文和推理上限。
 - 正式报告从完整 `COMPLETE.json` 和 `RESULTS.json` 生成。保持逐题输出、checkpoint 与协议可追溯，按独立 dev 选点。短版与完整面板分别报告。
 - 权重、checkpoint、队列状态和临时 GPU 日志存在服务器本地。GitHub 普通 Git 在单文件超过 50 MiB 时提示，超过 100 MiB 时阻止上传。本仓库包含适用于两套迁移实验的小文件和压缩面板。 [GitHub 文件限制](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) · [数据来源](datasets/README.md)
+
+### 手动提交与显存校准
+
+1. 手动提交实验的 `submit-smoke`，查看 `progress` 和日志，等模型预检完成。Dory 的回执为 `artifacts/dory_loopbehind/smoke/SMOKE.json`。
+2. Dory 再手动提交 `submit-calibration`。它在一张卡上逐个测试五种策略，默认用 8,192 和 16,384 token 的输入测并发请求数 8、16、24、32。每个配置先跑 prefill，再用固定续写测短程解码吞吐和 CUDA 保留显存峰值。报告为 `artifacts/dory_loopbehind/calibration/PROFILE.json`。等报告状态为 `COMPLETE`，并确认每种待跑策略至少有一个 `ok` 候选。Warmup / Key Replay 的 `submit-smoke` 已包含校准和端到端预检，查看该实验 `calibration/` 下的 `COMPLETE.json` 与 `PROFILE.json`。
+3. 检查预检和校准对应当前 Git commit、模型权重和目标卡型，再手动执行 `submit`。队列按任务实际获配的显存，选出预留空间后仍能容纳、且实测吞吐最高的候选。CUDA OOM 时可降到较小的实测候选。训练任务维持协议指定的有效 batch size。
+4. 提交后用 `progress`、队列日志和 GPU 负载确认任务已启动。以实际吞吐更新预计完成时间。评测合并完成后检查 `COMPLETE.json` 与 `RESULTS.json`，再生成报告。
 
 从下载权重到提交、查进度和生成报告的逐行命令见 [guide.txt](guide.txt)。
 

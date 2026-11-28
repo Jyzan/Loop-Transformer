@@ -1,9 +1,6 @@
 /artifacts/*
-!/artifacts/.gitkeep
 /models/*
-!/models/.gitkeep
 /tmp/*
-!/tmp/.gitkeep
 /.venv*/
 /.cache/
 **/.cache/
