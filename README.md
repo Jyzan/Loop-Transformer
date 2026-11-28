@@ -53,6 +53,7 @@ python -m scripts.smoke.environment --paged-fa2 --out tmp/environment-dory.json
 
 - 从仓库根目录执行 `python runs/<实验名>/main.py ...`。实验目录拥有数据划分、模型、层号、采样和判分口径。
 - 独立 seed、策略或分片各用一张卡。队列在启动前检查进程、显存和利用率，按优先级使用空闲的可见卡。共享服务器通过 `--gpus` 指定获准使用的卡。
+- watcher 可通过 `--keepalive-gpus` 在获准使用的空闲卡上保留 CUDA 上下文。任务启动前自动释放选中卡的保活。 [队列说明](docs/queue.md#空闲-gpu-保活)
 - 补交有断点的任务时使用同一份冻结协议。每组报告实际 commit、运行配置、选点和配对结果。生成任务区分输出上限、模型上下文和推理上限。
 - 正式报告从完整 `COMPLETE.json` 和 `RESULTS.json` 生成。保持逐题输出、checkpoint 与协议可追溯，按独立 dev 选点。短版与完整面板分别报告。
 - 权重、checkpoint、队列状态和临时 GPU 日志存在服务器本地。GitHub 普通 Git 在单文件超过 50 MiB 时提示，超过 100 MiB 时阻止上传。本仓库包含适用于两套迁移实验的小文件和压缩面板。 [GitHub 文件限制](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) · [数据来源](datasets/README.md)

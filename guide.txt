@@ -36,6 +36,12 @@ Dory 环境用 source .venv-dory/bin/activate。
 再给 submit 和 submit-smoke 传 --gpus 后接允许使用的卡号。
 环境已有 CUDA_VISIBLE_DEVICES 时，队列仅使用其列出的物理卡号或 UUID。
 
+在获准使用的 GPU 0–3 上开启空闲保活时，运行下面两条命令重启 watcher。
+队列要用某张卡时会自动释放这张卡的保活，再按空闲显存选择 batch。
+
+    python -m scripts.queue stop
+    nohup python -u -m scripts.queue watch --keepalive-gpus 0 1 2 3 >> artifacts/.queue/watcher.log 2>&1 </dev/null &
+
 四、先迁移在清华运行的 Dory BBEH
 
     source .venv-dory/bin/activate
@@ -58,6 +64,10 @@ Dory 环境用 source .venv-dory/bin/activate。
     python runs/dory_loopbehind/main.py submit --benchmark bbeh --shards 4 --gpus 0 1 2 3
     python runs/dory_loopbehind/main.py progress
     watch -n 30 'python runs/dory_loopbehind/main.py progress'
+
+如果 smoke、校准和当前 checkout 分属不同 commit，且正式评测尚未生成 PLAN.json，
+可给 submit 加 --reuse-compatible-preflight。提交器核对 Dory 代码、benchmark
+及依赖清单一致后，复用原始回执并在新计划中记录它们的 commit。
 
 完成后在 artifacts/dory_loopbehind/bbeh/ 查找 COMPLETE.json 和 RESULTS.json。
 
@@ -85,6 +95,9 @@ Dory 环境用 source .venv-dory/bin/activate。
 REPORT.md 和 REPORT_COMPLETE.json，并自动更新根目录的 RESULTS.md。
 以上产物都可以从 artifacts/warmup_key_replay_deadline/ 查到。
 完整 10,000 条自然线和 4,000 条机制线使用 runs/warmup_key_replay/main.py 的同一组子命令。
+在同一 checkout 上先提交了 Dory 时，可给 Qwen 的 submit 加
+--after DORY_COLLECT_TASK_ID，以便 Dory 汇总完成后自动开始 Qwen。
+在 python -m scripts.queue list 中查看 dory.bbeh.collect 的任务 ID。
 
 六、进度、预计时间与重试
 

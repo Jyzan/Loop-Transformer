@@ -21,6 +21,8 @@ def submit_workflow(experiment, argv):
     from scripts.workflow import submit_stage
 
     cli = submission_parser('Queue dataset preparation, preflight, training, evaluation and reporting.')
+    cli.add_argument('--after', nargs='+', default=[], metavar='TASK_ID',
+                     help='Wait for these existing queue tasks to complete')
     args = cli.parse_args(argv)
     if args.gpus is not None and (min(args.gpus) < 0 or len(args.gpus) != len(set(args.gpus))):
         cli.error('--gpus must list distinct nonnegative physical GPU indices')
@@ -47,14 +49,14 @@ def submit_workflow(experiment, argv):
     entry = run/'main.py'
     common = dict(code=code, priority=args.priority)
     prepare = submit_stage(entry, experiment+'.prepare', 'prepare',
-                           complete=out/'DATA_READY.json', **common)
+                           after=args.after, complete=out/'DATA_READY.json', **common)
     probe = submit_stage(entry, experiment+'.preflight', 'preflight', gpu_count=1,
-                         gpu_indices=args.gpus, after=[prepare], complete=receipt, **common)
+                         gpu_indices=args.gpus, after=[*args.after, prepare], complete=receipt, **common)
     forward = ['--priority', args.priority]
     if args.gpus is not None:
         forward += ['--gpus', *args.gpus]
     submit_stage(entry, experiment+'.submit-workers', 'submit-workers', forward,
-                 after=[prepare, probe], **common)
+                 after=[*args.after, prepare, probe], **common)
 
 
 def preflight(experiment, argv):

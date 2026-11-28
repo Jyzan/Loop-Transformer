@@ -26,3 +26,19 @@
 - `after` 接受已提交任务的 ID。依赖全部完成才启动。CPU 汇总可设 `gpu_count: 0`，Omni-Judge 合并评分按一张 GPU 调度。
 - OOM 根据日志回落到更小的已测候选。其他退出错误延迟重试。达到重试上限后记录失败并释放卡。训练从最近保存的优化器 checkpoint 继续，Dory 从已落盘的题目继续。
 - `complete` 指定 `status=COMPLETE` 的 JSON。是否完成以回执和退出状态为准。GPU 令牌及队列状态不会写入 Git。
+
+## 空闲 GPU 保活
+
+在已获准使用的卡上，可为 watcher 显式开启保活。运行中的实验进程独立于 watcher，可以在保留任务状态的情况下重启 watcher。
+
+```bash
+mkdir -p artifacts/.queue
+python -m scripts.queue stop
+nohup python -u -m scripts.queue watch --keepalive-gpus 0 1 2 3 \
+  >> artifacts/.queue/watcher.log 2>&1 </dev/null &
+python -m scripts.queue list --gpu
+```
+
+保活只在空闲卡上建立轻量 CUDA 上下文。任务选中某张卡时，watcher 结束该卡上自己启动的保活子进程，重新核对进程与空闲显存，再分配 batch。其他卡继续各自调度。保活受 watcher 的 `CUDA_VISIBLE_DEVICES` 与 GPU 池限制，任务仍用 `--gpus` 指定其可用卡。
+
+`list --gpu` 的 `keepalive` 字段显示保活卡号和 PID。停止 watcher 会释放其保活。CUDA 上下文可以让按 GPU 进程判断空闲的队列看到该卡有进程，集群的独占和使用权限以平台分配为准。

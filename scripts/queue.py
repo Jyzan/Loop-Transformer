@@ -259,11 +259,12 @@ def reap(jobs):
             job.update(state='complete',finished=time.time(),held=[])
 
 
-def dispatch(jobs, workers):
+def dispatch(jobs, workers, holds=None):
     held = {i for j in jobs if j['state'] in ('running','tracked') for i in j.get('held',[])}
     states = {j['id']: j['state'] for j in jobs}
     pool_file = STATE / 'gpu_indices.json'
     pool = read(pool_file) if pool_file.exists() else None
+    released = set()
     for job in pending(jobs):
         if job.get('retry_at',0)>time.time():
             continue
@@ -276,12 +277,18 @@ def dispatch(jobs, workers):
         # Re-query for each launch, since another account can start work between jobs.
         try:
             devices = gpu_snapshot() if job['spec']['gpu_count'] else []
+            if pool is not None:
+                devices = [gpu for gpu in devices if gpu['index'] in pool]
+            alloc = allocate(job, holds.reclaimable(devices) if holds else devices, held)
+            if alloc and holds:
+                selected = [gpu['index'] for gpu in alloc[0]]
+                if holds.release(selected):
+                    released.update(selected)
+                    devices = [gpu for gpu in gpu_snapshot() if gpu['index'] in selected]
+                    alloc = allocate(job, devices, held)
         except (subprocess.SubprocessError, OSError, ET.ParseError, ValueError) as exc:
             print(f'GPU polling deferred for {job["spec"]["name"]}: {exc}',flush=True)
             continue
-        if pool is not None:
-            devices = [gpu for gpu in devices if gpu['index'] in pool]
-        alloc = allocate(job, devices, held)
         if alloc is None:
             continue
         gpus, batch = alloc
@@ -306,6 +313,14 @@ def dispatch(jobs, workers):
             with log.open('a',encoding='utf-8') as stream:
                 print(error,file=stream)
             fail(job,'cannot_start')
+    if holds:
+        devices = gpu_snapshot()
+        if pool is not None:
+            devices = [gpu for gpu in devices if gpu['index'] in pool]
+        holds.fill(devices, held | released)
+        put(STATE/'keepalive.json', [
+            dict(gpu=index, process=process(child.pid)) for index, (child, _) in holds.children.items()
+        ])
 
 
 def expanded(argv, batch):
@@ -353,7 +368,16 @@ def execute(identity):
         print(job['state'],reason,rc,flush=True)
 
 
-def watch(interval, once=False):
+def watch(interval, once=False, keepalive_gpus=()):
+    if keepalive_gpus and (once or min(keepalive_gpus) < 0 or len(set(keepalive_gpus)) != len(keepalive_gpus)):
+        raise ValueError('Keepalive requires a persistent watcher and distinct nonnegative GPU indices')
+    holds = None
+    if keepalive_gpus:
+        if __package__:
+            from scripts.keepalive import IdleHolds
+        else:
+            from keepalive import IdleHolds
+        holds = IdleHolds(keepalive_gpus)
     STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
     with (STATE/'watch.lock').open('a') as lock:
         try:
@@ -363,6 +387,7 @@ def watch(interval, once=False):
             return
         if not once:
             put(STATE/'watcher.json',process(os.getpid()))
+            (STATE/'keepalive.json').unlink(missing_ok=True)
         workers = []
         try:
             while True:
@@ -370,15 +395,40 @@ def watch(interval, once=False):
                 with state(write=True) as jobs:
                     reap(jobs)
                     try:
-                        dispatch(jobs,workers)
+                        dispatch(jobs, workers, holds)
                     except (subprocess.SubprocessError, OSError, ET.ParseError, ValueError) as e:
                         print(f'GPU polling deferred: {e}',flush=True)
                 if once:
                     return
                 time.sleep(interval)
         finally:
-            if not once:
-                (STATE/'watcher.json').unlink(missing_ok=True)
+            try:
+                if holds:
+                    holds.release(list(holds.children))
+            finally:
+                if not once:
+                    (STATE/'keepalive.json').unlink(missing_ok=True)
+                    (STATE/'watcher.json').unlink(missing_ok=True)
+
+
+def stop_watcher():
+    try:
+        daemon = read(STATE/'watcher.json')
+    except FileNotFoundError:
+        daemon = None
+    if not alive(daemon):
+        print('No active queue watcher')
+        return
+    try:
+        os.kill(daemon['pid'], signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    until = time.monotonic() + 30
+    while alive(daemon) and time.monotonic() < until:
+        time.sleep(.2)
+    if alive(daemon):
+        raise RuntimeError(f"Queue watcher {daemon['pid']} is still stopping")
+    print(f"Stopped queue watcher {daemon['pid']}")
 
 
 def track(args):
@@ -427,8 +477,14 @@ def status(with_gpu):
     with state() as jobs:
         watcher = STATE/'watcher.json'
         daemon = read(watcher) if watcher.is_file() else None
+        try:
+            holders = read(STATE/'keepalive.json')
+        except FileNotFoundError:
+            holders = []
         print(json.dumps(dict(watcher=daemon if alive(daemon) else None,
                               jobs=pending(jobs)+[j for j in jobs if j['state']!='queued'],
+                              keepalive=[dict(gpu=h['gpu'], pid=h['process']['pid'])
+                                         for h in holders if alive(h['process'])],
                               gpus=gpu_snapshot() if with_gpu else None),ensure_ascii=False,indent=2))
 
 
@@ -454,6 +510,9 @@ def main():
     watcher = sub.add_parser('watch',help='Run the queue daemon in the foreground')
     watcher.add_argument('--interval',type=int,default=10,choices=range(5,61),metavar='5..60')
     watcher.add_argument('--once',action='store_true')
+    watcher.add_argument('--keepalive-gpus', type=int, nargs='+', default=[],
+                         help='Hold idle CUDA contexts on these physical GPUs')
+    sub.add_parser('stop', help='Stop the watcher and release its idle GPU contexts')
     child = sub.add_parser('_execute')
     child.add_argument('id')
     args = cli.parse_args()
@@ -468,10 +527,12 @@ def main():
             status(args.gpu)
         elif args.action=='watch':
             signal.signal(signal.SIGTERM,lambda signum,frame:sys.exit(0))
-            watch(args.interval,args.once)
+            watch(args.interval, args.once, args.keepalive_gpus)
+        elif args.action=='stop':
+            stop_watcher()
         else:
             execute(args.id)
-    except (OSError, ValueError, KeyError, TypeError, ET.ParseError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, ET.ParseError, subprocess.SubprocessError) as error:
         cli.exit(1,f'{error}\n')
 
 
