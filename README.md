@@ -66,10 +66,19 @@ python -m scripts.smoke.environment --paged-fa2 --out tmp/environment-dory.json
 3. 所有必需任务完成后自动合并结果。报告任务读取完整的 `COMPLETE.json` 和 `RESULTS.json`，生成实验的 `REPORT.md`，再更新根目录的 `RESULTS.md`。根报告只收录北京时间最近两个自然日完成的实验。
 4. 各阶段通过队列依赖和完成回执接续。上游失败达到重试上限时，阻止依赖它的阶段启动，独立任务继续调度。重提同一实验时核对 commit、协议和已有产物，复用通过的阶段并从可用断点继续。用 `progress` 查看阶段、日志和基于实测吞吐的预计完成时间。
 
-### 当前实验的手动提交与显存校准
+Qwen3-4B Warmup / Key Replay 短版使用统一入口。启动 watcher 并准备模型后可直接提交。
+
+```bash
+python runs/warmup_key_replay_deadline/main.py submit --gpus 0 1 2 3
+python runs/warmup_key_replay_deadline/main.py progress
+```
+
+`submit` 负责准备冻结数据，预检通过后按数据线、组别和 seed 提交训练与评测。最终报告回执为 `artifacts/warmup_key_replay_deadline/REPORT_COMPLETE.json`。`runs/warmup_key_replay/main.py` 可用同一命令提交完整版。排查预检时可单独用 `prepare`、`submit-smoke` 和 `submit-workers`。
+
+### Dory 的手动提交与显存校准
 
 1. 手动提交实验的 `submit-smoke`，查看 `progress` 和日志，等模型预检完成。Dory 的回执为 `artifacts/dory_loopbehind/smoke/SMOKE.json`。
-2. Dory 再手动提交 `submit-calibration`。它在一张卡上逐个测试五种策略，默认用 8,192 和 16,384 token 的输入测并发请求数 8、16、24、32。每个配置先跑 prefill，再用固定续写测短程解码吞吐和 CUDA 保留显存峰值。报告为 `artifacts/dory_loopbehind/calibration/PROFILE.json`。等报告状态为 `COMPLETE`，并确认每种待跑策略至少有一个 `ok` 候选。Warmup / Key Replay 的 `submit-smoke` 已包含校准和端到端预检，查看该实验 `calibration/` 下的 `COMPLETE.json` 与 `PROFILE.json`。
+2. 手动提交 `submit-calibration`。它在一张卡上逐个测试五种策略，默认用 8,192 和 16,384 token 的输入测并发请求数 8、16、24、32。每个配置先跑 prefill，再用固定续写测短程解码吞吐和 CUDA 保留显存峰值。报告为 `artifacts/dory_loopbehind/calibration/PROFILE.json`。等报告状态为 `COMPLETE`，并确认每种待跑策略至少有一个 `ok` 候选。
 3. 检查预检和校准对应当前 Git commit、模型权重和目标卡型，再手动执行 `submit`。队列按任务实际获配的显存，选出预留空间后仍能容纳、且实测吞吐最高的候选。CUDA OOM 时可降到较小的实测候选。训练任务维持协议指定的有效 batch size。
 4. 提交后用 `progress`、队列日志和 GPU 负载确认任务已启动。以实际吞吐更新预计完成时间。评测合并完成后检查 `COMPLETE.json` 与 `RESULTS.json`，再生成报告。
 

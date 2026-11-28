@@ -6,6 +6,8 @@ Loop-Transformer 在服务器 VS Code 终端的运行指南
     git pull --ff-only
     nvidia-smi
 
+已在当前 checkout 排队或运行的实验完成后再更新代码，Dory 校准和正式评测须使用同一 commit。
+
 训练环境按 README 建好后用 source .venv/bin/activate。
 Dory 环境用 source .venv-dory/bin/activate。
 每个提交会保存当时 Python 的绝对路径。两个环境可以共用同一个队列。
@@ -66,23 +68,23 @@ Dory 环境用 source .venv-dory/bin/activate。
     python runs/dory_loopbehind/main.py submit --benchmark imo_answerbench --shards 4 --gpus 0 1 2 3
     python runs/dory_loopbehind/main.py submit --benchmark omni_math --shards 4 --gpus 0 1 2 3
 
-五、复跑 Qwen Warmup / Key Replay
+五、一次提交 Qwen Warmup / Key Replay 短版
 
+等同一 checkout 上的 Dory 评测和报告完成后更新代码。启用模型所在的环境，
+并确认上面的队列 watcher 正在运行。
+
+    git pull --ff-only
     source .venv/bin/activate
-    python runs/warmup_key_replay_deadline/main.py prepare
-    python runs/warmup_key_replay_deadline/main.py submit-smoke --gpus 0 1 2 3
-    python runs/warmup_key_replay_deadline/main.py progress
-
-预检走实际训练、保存、重载和生成，测中位长度与最长训练行。
-等待 artifacts/warmup_key_replay_deadline/calibration/COMPLETE.json。
-查看同目录的 PROFILE.json，确认 GPU 类型、峰值和吞吐。
-
     python runs/warmup_key_replay_deadline/main.py submit --gpus 0 1 2 3
     python runs/warmup_key_replay_deadline/main.py progress
-    python runs/warmup_key_replay_deadline/main.py report --append
+    watch -n 30 'python runs/warmup_key_replay_deadline/main.py progress'
 
-最后一条在完整评测回执生成后运行。完整 10,000 条自然线和 4,000 条机制线
-使用 runs/warmup_key_replay/main.py 的同一组子命令，有各自的预检与产物。
+队列依次准备数据、执行 smoke 和训练显存校准，再放行各数据线、组别和 seed。
+预检测中位长度与最长训练行，实测数据在 calibration/PROFILE.json。
+每个训练任务自动用 dev 选点并做评测。全部完成后生成 RESULTS.json、
+REPORT.md 和 REPORT_COMPLETE.json，并自动更新根目录的 RESULTS.md。
+以上产物都可以从 artifacts/warmup_key_replay_deadline/ 查到。
+完整 10,000 条自然线和 4,000 条机制线使用 runs/warmup_key_replay/main.py 的同一组子命令。
 
 六、进度、预计时间与重试
 

@@ -43,6 +43,7 @@ def main(argv=None):
                 dates.append(finish['utc'])
                 models.add(cfg['model'])
                 records.append(dict(line=line, config=cfg, selected_step=result['selected_step'],
+                                    eval_batch=result.get('batch'),
                                     train_seconds=sum(c['train_seconds'] for c in fit['candidates']),
                                     dev_seconds=sum(c['seconds'] for c in fit['candidates']),
                                     eval_seconds=result['seconds'], scores=result['scores'],

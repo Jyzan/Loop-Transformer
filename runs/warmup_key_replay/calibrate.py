@@ -41,8 +41,11 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if any(b not in (1,2,4,8,16,32) for b in args.batches):
         cli.error('Each candidate must divide effective batch 32')
+    import torch
+
     out = Path('artifacts')/args.experiment/'calibration'
-    doc = dict(status='COMPLETE',code=revision(),model=str(args.model), profiles={})
+    doc = dict(status='COMPLETE', code=revision(), model=str(args.model),
+               gpu=torch.cuda.get_device_name(), profiles={})
     for line in ('natural','mechanism'):
         layout = out/line/'lengths'
         entry('runs.warmup_key_replay.profile_data', '--model',args.model,'--data',Path('datasets')/args.experiment/line,

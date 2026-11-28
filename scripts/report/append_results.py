@@ -2,10 +2,10 @@
 
 import argparse
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+import os
 import re
 
-from scripts.common import ROOT, read
+from scripts.common import ROOT, read, utc, write
 from scripts.report.warmup_render import render as render_warmup
 
 
@@ -36,6 +36,30 @@ def dory(data, name):
     ])
 
 
+def publish(out, key, when, snippet):
+    today = datetime.now(BEIJING).date()
+    cutoff = today - timedelta(days=1)
+    recent = cutoff <= when.date() <= today
+    report = ROOT/'RESULTS.md'
+    with (ROOT/'artifacts/.report.lock').open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        text = report.read_text(encoding='utf-8') if report.exists() else HEADER
+        text = SECTION.sub(lambda m: '' if m[1] == key or datetime.fromisoformat(m[2]).date() < cutoff else m[0], text)
+        if recent:
+            text = text.rstrip()+f'\n\n<!-- experiment {key} {when:%Y-%m-%d} -->\n{snippet}<!-- end experiment -->\n'
+        tmp = report.with_name(f'.{report.name}.{os.getpid()}.tmp')
+        tmp.write_text(text, encoding='utf-8')
+        tmp.replace(report)
+    write(out/'REPORT_COMPLETE.json', dict(status='COMPLETE', utc=utc(), result_utc=when.isoformat(),
+                                          included_in_results=recent))
+
+
 def main(argv=None):
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--experiment',choices=('dory_loopbehind','warmup_key_replay','warmup_key_replay_deadline'),required=True)
@@ -54,20 +78,11 @@ def main(argv=None):
     if receipt.get('status')!='COMPLETE' or data.get('status')!='COMPLETE':
         raise ValueError(f'Incomplete result in {out}')
     when=datetime.fromisoformat(receipt['utc']).astimezone(BEIJING)
-    cutoff=datetime.now(BEIJING).date()-timedelta(days=1)
     body=dory(data,args.benchmark) if args.benchmark else render_warmup(data,read(ROOT/'runs'/args.experiment/'PROTOCOL.json'),table)
     snippet=f"## {when:%m-%d %H:%M:%S} {key}\n\n{body}\n\n原始结果位于 `{out.relative_to(ROOT).as_posix()}`。\n"
     (out/'REPORT.md').write_text(snippet,encoding='utf-8')
     if args.append:
-        if not cutoff<=when.date()<=datetime.now(BEIJING).date():
-            cli.error('Completion date is outside the rolling report window')
-        report=ROOT/'RESULTS.md'
-        text=report.read_text(encoding='utf-8') if report.exists() else HEADER
-        text=SECTION.sub(lambda m:'' if m[1]==key or datetime.fromisoformat(m[2]).date()<cutoff else m[0],text)
-        section=f'<!-- experiment {key} {when:%Y-%m-%d} -->\n{snippet}<!-- end experiment -->\n'
-        tmp=report.with_suffix('.tmp')
-        tmp.write_text(text.rstrip()+'\n\n'+section,encoding='utf-8')
-        tmp.replace(report)
+        publish(out, key, when, snippet)
     print(out/'REPORT.md')
 
 

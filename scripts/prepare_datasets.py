@@ -1,6 +1,7 @@
 """Materialize the frozen cohorts shipped in the repository."""
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ def extract(archive, target):
             if not item.isfile() or not dest.is_relative_to(target):
                 raise ValueError(f'Unexpected cohort archive member: {item.name}')
             dest.parent.mkdir(parents=True, exist_ok=True)
-            pending = dest.with_suffix(dest.suffix+'.partial')
+            pending = dest.with_name(f'.{dest.name}.{os.getpid()}.partial')
             with bundle.extractfile(item) as src, pending.open('wb') as dst:
                 shutil.copyfileobj(src,dst)
             pending.replace(dest)
