@@ -1,0 +1,104 @@
+Loop-Transformer 在服务器 VS Code 终端的运行指南
+
+一、更新代码和检查环境
+
+    cd /path/to/Loop-Transformer
+    git pull --ff-only
+    nvidia-smi
+
+训练环境按 README 建好后用 source .venv/bin/activate。
+Dory 环境用 source .venv-dory/bin/activate。
+每个提交会保存当时 Python 的绝对路径。两个环境可以共用同一个队列。
+
+    python -m scripts.smoke.environment --paged-fa2 --out tmp/environment-dory.json
+
+当前没有 SSH 时，可以从 VS Code 手动取回 tmp/environment-dory.json。
+该文件记录驱动可见的设备、显存和实际依赖。Warmup 环境去掉 --paged-fa2。
+
+二、下载权重
+
+    hf download nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16 --revision ee517dd388a9b348890ae1e00dacc5eb4d0c750d --local-dir models/Dory1.0-4B-BF16
+    hf download Qwen/Qwen3-4B --revision 1cfa9a7208912126459214e8b04321603b3df60c --local-dir models/Qwen3-4B
+
+进行 Omni-MATH 时还需准备其判分模型。
+
+    hf download KbsdJames/Omni-Judge --revision de5bdca15ff3c366b90718c4b4be555d25c655b0 --local-dir models/Omni-Judge
+
+三、启动通用队列
+
+    mkdir -p artifacts/.queue
+    nohup python -u -m scripts.queue watch >> artifacts/.queue/watcher.log 2>&1 </dev/null &
+    python -m scripts.queue list --gpu
+
+队列自动排除占用中的卡。共享机器先用 nvidia-smi -L 核对卡号，
+再给 submit 和 submit-smoke 传 --gpus 后接允许使用的卡号。
+环境已有 CUDA_VISIBLE_DEVICES 时，队列仅使用其列出的物理卡号或 UUID。
+
+四、先迁移在清华运行的 Dory BBEH
+
+    source .venv-dory/bin/activate
+    python runs/dory_loopbehind/main.py data-check --benchmarks bbeh,imo_answerbench,omni_math
+    python runs/dory_loopbehind/main.py submit-smoke --gpus 0 1 2 3
+    python runs/dory_loopbehind/main.py progress
+
+检查 artifacts/dory_loopbehind/smoke/SMOKE.json，确认状态 COMPLETE 和 parity 通过。
+再在空闲卡上跑长上下文校准。默认测 8192、16384 token，batch 8、16、24、32。
+候选试跑消耗的时间包含 prefill，报告记录后续解码吞吐和进程峰值。
+显存报告为 artifacts/dory_loopbehind/calibration/PROFILE.json。
+
+    python runs/dory_loopbehind/main.py submit-calibration --gpus 0 1 2 3
+    python runs/dory_loopbehind/main.py progress
+
+完整跑 BBEH 的五个策略，每策略四分片。有一张空卡时也能开始分片。
+队列按每个策略的实测吞吐和当前显存选择 batch。
+正式生成预算由 runs/dory_loopbehind/config.json 决定。
+
+    python runs/dory_loopbehind/main.py submit --benchmark bbeh --shards 4 --gpus 0 1 2 3
+    python runs/dory_loopbehind/main.py progress
+    watch -n 30 'python runs/dory_loopbehind/main.py progress'
+
+完成后在 artifacts/dory_loopbehind/bbeh/ 查找 COMPLETE.json 和 RESULTS.json。
+
+    python runs/dory_loopbehind/main.py report --benchmark bbeh --append
+
+同一套 profile 可以提交 IMO 和 Omni-MATH。Omni 的合并评分阶段需要一张卡。
+
+    python runs/dory_loopbehind/main.py submit --benchmark imo_answerbench --shards 4 --gpus 0 1 2 3
+    python runs/dory_loopbehind/main.py submit --benchmark omni_math --shards 4 --gpus 0 1 2 3
+
+五、复跑 Qwen Warmup / Key Replay
+
+    source .venv/bin/activate
+    python runs/warmup_key_replay_deadline/main.py prepare
+    python runs/warmup_key_replay_deadline/main.py submit-smoke --gpus 0 1 2 3
+    python runs/warmup_key_replay_deadline/main.py progress
+
+预检走实际训练、保存、重载和生成，测中位长度与最长训练行。
+等待 artifacts/warmup_key_replay_deadline/calibration/COMPLETE.json。
+查看同目录的 PROFILE.json，确认 GPU 类型、峰值和吞吐。
+
+    python runs/warmup_key_replay_deadline/main.py submit --gpus 0 1 2 3
+    python runs/warmup_key_replay_deadline/main.py progress
+    python runs/warmup_key_replay_deadline/main.py report --append
+
+最后一条在完整评测回执生成后运行。完整 10,000 条自然线和 4,000 条机制线
+使用 runs/warmup_key_replay/main.py 的同一组子命令，有各自的预检与产物。
+
+六、进度、预计时间与重试
+
+    python -m scripts.queue list --gpu
+    tail -f artifacts/.queue/watcher.log
+    tail -f artifacts/.queue/logs/TASK_ID/attempt-1.log
+    python -m scripts.queue edit TASK_ID --priority 100
+    python -m scripts.queue pop TASK_ID > tmp/job.json
+    python -m scripts.queue submit tmp/job.json
+
+progress 显示每个活跃任务首批完成后估出的阶段完成时间。
+它会随真实速度更新。训练 ETA 对应当前训练阶段，评测与排队另耗时间。
+Dory 长输出、迟到分片和重试会造成偏差，H200 的总时长以服务器记录为准。
+长序列预检尚无有效输出时，先查 GPU 利用率和日志，不根据进程存活判断通过。
+CUDA OOM 会改用较小的已实测候选，失败达到重试上限后让出卡。
+重启 watcher 可以继续处理队列。排队或运行期间建议保持 Git checkout 固定。
+
+新实验建 runs/<实验名>/main.py 和配置，产物写 artifacts/<实验名>/。
+入口调用 scripts 中的通用资源和阶段函数。队列 JSON 字段见 docs/queue.md。

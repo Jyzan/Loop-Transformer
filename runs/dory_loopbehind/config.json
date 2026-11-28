@@ -1,0 +1,11 @@
+{
+  "model": "models/Dory1.0-4B-BF16",
+  "source_commit": "2310f4c002d6a8cc309b6367abdc94f1bd296f24",
+  "context_limit": 98304,
+  "reasoning_limit": 65536,
+  "base_seed": 42,
+  "benchmarks": {"bbeh": 460, "imo_answerbench": 400, "omni_math": 907},
+  "policies": ["native_per", "native_last", "lb_o1", "lb_o4", "lb_progress"],
+  "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 0},
+  "default_shards": 4
+}
