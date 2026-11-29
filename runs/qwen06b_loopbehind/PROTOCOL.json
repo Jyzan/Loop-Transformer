@@ -10,7 +10,8 @@
   "panel": {
     "archive": "datasets/warmup_key_replay/natural-cohorts.tar.gz",
     "member": "natural/natural-test.jsonl",
-    "seed": 20260927,
+    "seed": 20260928,
+    "exclude_pilot_seed": 20260927,
     "rows_per_hop": 64
   },
   "arms": ["k1", "k2_per", "k2_last", "lb_refresh"],
@@ -18,9 +19,10 @@
     "context_limit": 32768,
     "max_new_tokens": 96,
     "thinking": false,
+    "assistant_prefix": "Answer:",
     "method": "greedy"
   },
-  "timing": {"fixed_decode_steps": 16, "repeats": 3, "batches": [1, 2, 4, 8, 16, 32, 64]},
+  "timing": {"fixed_decode_steps": 16, "repeats": 3, "batches": [1, 2, 4, 8, 16]},
   "gpu_indices": [0, 1, 2, 3, 4, 5, 6, 7],
   "shards": 2,
   "bootstrap_draws": 5000

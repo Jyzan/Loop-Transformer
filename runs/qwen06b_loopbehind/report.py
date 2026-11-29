@@ -67,7 +67,9 @@ def report(protocol, out, panel):
         f"后训练 Qwen3-0.6B，零基 Prelude 0–6，循环 7–20，Coda 21–27。"
         f"冻结全部权重，新增训练为零，固定块残差步长 {protocol['step_size']}，commit `{code[:7]}`。"
         f"使用组件隔离留出集，三跳与四跳各 {protocol['panel']['rows_per_hop']} 题，关闭 thinking，贪心最多 "
-        f"{protocol['decoding']['max_new_tokens']} 新 token。 [模型卡](https://huggingface.co/Qwen/Qwen3-0.6B)",
+        f"{protocol['decoding']['max_new_tokens']} 新 token。"
+        f"使用 `{protocol['decoding']['assistant_prefix']}` 读出前缀。固定抽样 seed {protocol['panel']['seed']}，"
+        "排除首轮格式试跑的题目。 [模型卡](https://huggingface.co/Qwen/Qwen3-0.6B)",
         table(['条件', '题数', '答对', 'EM %', 'F1 %', '截断', '实用 batch', '最终尝试生成秒 / 题数'],
               [[LABEL[arm], v['rows'], v['correct'], f"{100*v['em']:.2f}", f"{100*v['f1']:.2f}",
                 v['truncated'], v['batches'], f"{v['final_attempt_seconds']:.1f} / {v['final_attempt_rows']}"]

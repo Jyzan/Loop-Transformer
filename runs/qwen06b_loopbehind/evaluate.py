@@ -10,9 +10,20 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from scripts.common import jsonl, rows, revision, utc, write
 from runs.warmup_key_replay.evaluate import score
-from runs.warmup_key_replay.run import pack
 
 from .engine import Session
+
+
+def pack(row, tokenizer, decoding):
+    passages = '\n\n'.join(f'[{i}] {title}\n{text}' for i, (title, text) in enumerate(row['documents'], 1))
+    text = ('Answer the question using the passages below. Output only the short answer.\n\n'
+            f'{passages}\n\nQuestion: {row["question"].strip()}')
+    prompt = tokenizer.apply_chat_template([dict(role='user', content=text)], tokenize=False,
+                                           add_generation_prompt=True, enable_thinking=decoding['thinking'])
+    ids = tokenizer(prompt + decoding['assistant_prefix'], add_special_tokens=False)['input_ids']
+    if len(ids) + decoding['max_new_tokens'] > decoding['context_limit']:
+        raise ValueError(f"{row['id']}: prompt plus answer budget exceeds context")
+    return dict(row, prompt_ids=ids)
 
 
 def load(protocol, panel):
@@ -24,7 +35,7 @@ def load(protocol, panel):
     if model.config.model_type != 'qwen3' or len(model.model.layers) != protocol['layers']['coda'][1]:
         raise ValueError('Expected the frozen 28-layer Qwen3-0.6B')
     tok = AutoTokenizer.from_pretrained(path, local_files_only=True)
-    prepared = [pack(row, tok, True, protocol['decoding']['context_limit']) for row in panel]
+    prepared = [pack(row, tok, protocol['decoding']) for row in panel]
     return model, tok, prepared
 
 

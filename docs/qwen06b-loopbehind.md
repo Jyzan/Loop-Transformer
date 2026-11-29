@@ -11,7 +11,9 @@
 
 三个循环组的 prompt 前缀都做两次半步，再写 Coda KV。把最后一个 prompt token 留给各组的解码调度。循环两轮用同一位置编号，LB 后台行只访问因果前缀。该调度需要同时核对原生 K1 与 Transformers 的 logits、LB 打包与串行参考的 logits，以及历史 Coda KV 是否实际更新。
 
-使用已有 MuSiQue 短答模板，关闭 thinking，贪心解码，最多生成 96 个新 token。模型的官方原生上下文为 32,768 token。短答预算沿用 Warmup / Key Replay 的实验口径。 [Qwen3-0.6B 生成建议](https://huggingface.co/Qwen/Qwen3-0.6B#best-practices)
+使用以 `Answer:` 结尾的 MuSiQue 短答模板，关闭 thinking，贪心解码，最多生成 96 个新 token。模型的官方原生上下文为 32,768 token。短答预算沿用 Warmup / Key Replay 的实验口径。 [Qwen3-0.6B 生成建议](https://huggingface.co/Qwen/Qwen3-0.6B#best-practices)
+
+在独立开发题确认输出格式后，从冻结留出集中排除 `57b3c5b` 原模板试跑的 128 道题，再以固定 seed 抽取这轮的 128 题。整体答复继续用相同的 MuSiQue EM/F1 规则评分。校准候选覆盖原试跑可用的批大小，答复速度按对应前缀重新实测。
 
 ## 在 ai4s 提交
 

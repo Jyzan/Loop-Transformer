@@ -56,11 +56,16 @@ def select_panel():
                 row = json.loads(line)
                 if row['source'] == 'musique' and row['hop'] in (3, 4):
                     grouped[row['hop']].append(row)
+    def sample(rng, excluded):
+        result = []
+        for hop in (3, 4):
+            cohort = sorted((r for r in grouped[hop] if r['id'] not in excluded), key=lambda row: row['id'])
+            result.extend(rng.sample(cohort, spec['rows_per_hop']))
+        return result
+
+    excluded = {r['id'] for r in sample(random.Random(spec['exclude_pilot_seed']), set())}
     rng = random.Random(spec['seed'])
-    panel = []
-    for hop in (3, 4):
-        cohort = sorted(grouped[hop], key=lambda row: row['id'])
-        panel.extend(rng.sample(cohort, spec['rows_per_hop']))
+    panel = sample(rng, excluded)
     if len({row['id'] for row in panel}) != len(panel):
         raise ValueError('Duplicated MuSiQue IDs')
     rng.shuffle(panel)
