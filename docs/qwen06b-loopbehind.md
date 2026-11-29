@@ -9,7 +9,7 @@
 | 同步 Loop2，末轮 KV | 两次半步之后进入 Coda | 后一轮覆盖同位置 |
 | LoopBehind 刷新 Coda | 当前 token 先用原生首轮输出读出，下一步用两步终点刷新历史 token 的 Coda KV | 后台第二轮同位置覆盖，当前首轮在同一块前向中读取 |
 
-三个循环组的 prompt 前缀都做两次半步，再写 Coda KV。把最后一个 prompt token 留给各组的解码调度。循环两轮用同一位置编号，LB 后台行只访问因果前缀。该调度需要同时核对原生 K1 与 Transformers 的 logits、LB 打包与串行参考的 logits，以及历史 Coda KV 是否实际更新。
+三个循环组的 prompt 前缀都做两次半步，再写 Coda KV。把最后一个 prompt token 留给各组的解码调度。循环两轮用同一位置编号，LB 后台行只访问因果前缀。该调度在相同的前缀与解码张量形状下核对 K1 与 Transformers 带缓存解码的 logits，并检查 LB 打包与串行参考及历史 Coda KV 写入。
 
 使用以 `Answer:` 结尾的 MuSiQue 短答模板，关闭 thinking，贪心解码，最多生成 96 个新 token。模型的官方原生上下文为 32,768 token。短答预算沿用 Warmup / Key Replay 的实验口径。 [Qwen3-0.6B 生成建议](https://huggingface.co/Qwen/Qwen3-0.6B#best-practices)
 

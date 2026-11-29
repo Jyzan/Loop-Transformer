@@ -66,11 +66,13 @@ def smoke(model, tok, panel, protocol):
     k1 = session(model, protocol, 'k1', ids)
     k1.prefill(ids, valid)
     logits = k1.decode(ids[:, -1], valid[:, -1])
-    gold = model(input_ids=ids, attention_mask=valid.long(),
-                 position_ids=(valid.long().cumsum(1) - 1).clamp_min(0),
-                 use_cache=False, logits_to_keep=1).logits[:, -1].float()
+    positions = (valid.long().cumsum(1) - 1).clamp_min(0)
+    stock = model(input_ids=ids[:, :-1], attention_mask=valid[:, :-1].long(),
+                  position_ids=positions[:, :-1], use_cache=True, logits_to_keep=1).past_key_values
+    gold = model(input_ids=ids[:, -1:], attention_mask=valid.long(), position_ids=positions[:, -1:],
+                 past_key_values=stock, use_cache=True, logits_to_keep=1).logits[:, -1].float()
     k1_tv = tv(logits, gold)
-    del k1
+    del k1, stock
 
     parallel, serial = (session(model, protocol, 'lb_refresh', ids) for _ in range(2))
     for run in (parallel, serial):
@@ -88,7 +90,7 @@ def smoke(model, tok, panel, protocol):
     refreshed = not torch.equal(old, parallel.tensors[old_slot][0][..., ids.size(1)-1, :])
     if not k1_tv <= .02 or not max(difference) <= .02 or not refreshed:
         raise RuntimeError(f'Qwen parity failure: K1 TV {k1_tv}, pack TV {difference}, Coda refreshed={refreshed}')
-    return dict(k1_stock_tv=k1_tv, packed_serial_tv=difference, coda_refreshed=refreshed)
+    return dict(k1_stock_cached_tv=k1_tv, packed_serial_tv=difference, coda_refreshed=refreshed)
 
 
 @torch.inference_mode()
