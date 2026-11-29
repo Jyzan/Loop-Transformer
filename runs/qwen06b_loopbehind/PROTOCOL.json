@@ -6,6 +6,7 @@
   },
   "layers": {"prelude": [0, 7], "block": [7, 21], "coda": [21, 28]},
   "depth": 2,
+  "prefill": "single_pass_prefix_and_synchronous_loop2_at_last_prompt_token",
   "step_size": 0.5,
   "panel": {
     "archive": "datasets/warmup_key_replay/natural-cohorts.tar.gz",

@@ -44,6 +44,7 @@ class Session:
         self.tensors = {}
         self.pending = None
         self.length = 0
+        self.prompt_tail = None
         arguments = signature(self.core.layers[0].forward).parameters
         self.cache_arg = 'past_key_values' if 'past_key_values' in arguments else 'past_key_value'
         self.second = 'second' if arm == 'k2_per' else 'shared'
@@ -66,12 +67,14 @@ class Session:
         self.valid[:, :end] = valid[:, :end]
         anchor = self.block(self.core.embed_tokens(ids[:, :end]), 'prelude', 0)
         first = self.block(anchor, 'block', 0)
-        if self.arm != 'k1':
-            midpoint = damped(anchor, first, self.step)
-            second = self.block(midpoint, 'block', 0, self.second)
-            first = damped(midpoint, second, self.step)
         self.block(first, 'coda', 0)
+        if self.arm == 'k2_per':
+            lo, hi = self.layout['block']
+            for layer in range(lo, hi):
+                key, value = self.tensors['shared', layer]
+                Slot(self, ('second', layer), 0).update(key[..., :end, :], value[..., :end, :], layer)
         self.length = end
+        self.prompt_tail = end
 
     def decode(self, token, valid, *, serial_reference=False):
         start = self.length
@@ -95,12 +98,12 @@ class Session:
             self.pending = damped(anchor, first, self.step)
         else:
             first = self.block(anchor, 'block', start)
-            if self.arm == 'lb_refresh':
-                self.pending = damped(anchor, first, self.step)
-            if self.arm.startswith('k2'):
+            if self.arm.startswith('k2') or (self.arm == 'lb_refresh' and start == self.prompt_tail):
                 midpoint = damped(anchor, first, self.step)
                 second = self.block(midpoint, 'block', start, self.second)
                 first = damped(midpoint, second, self.step)
+            elif self.arm == 'lb_refresh':
+                self.pending = damped(anchor, first, self.step)
             coda = self.block(first, 'coda', start)
         self.length += 1
         return self.model.lm_head(self.core.norm(coda[:, -1])).float()

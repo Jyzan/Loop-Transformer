@@ -74,23 +74,35 @@ def smoke(model, tok, panel, protocol):
     k1_tv = tv(logits, gold)
     del k1, stock
 
+    sync = session(model, protocol, 'k2_last', ids)
+    sync.prefill(ids, valid)
+    sync_first = sync.decode(ids[:, -1], valid[:, -1])
+    del sync
     parallel, serial = (session(model, protocol, 'lb_refresh', ids) for _ in range(2))
     for run in (parallel, serial):
         run.prefill(ids, valid)
     previous_logits = parallel.decode(ids[:, -1], valid[:, -1])
-    old_slot = ('shared', protocol['layers']['coda'][0])
-    old = parallel.tensors[old_slot][0][..., ids.size(1)-1, :].clone()
+    prompt_tail_tv = tv(previous_logits, sync_first)
+    if parallel.pending is not None:
+        raise RuntimeError('The last prompt token must finish both rounds synchronously')
     serial.decode(ids[:, -1], valid[:, -1], serial_reference=True)
+    token = previous_logits.argmax(-1)
+    previous_logits = parallel.decode(token, valid[:, -1])
+    serial.decode(token, valid[:, -1], serial_reference=True)
+    old_slot = ('shared', protocol['layers']['coda'][0])
+    old = parallel.tensors[old_slot][0][..., ids.size(1), :].clone()
     difference = []
     for _ in range(3):
         token = previous_logits.argmax(-1)
         previous_logits = parallel.decode(token, valid[:, -1])
         reference = serial.decode(token, valid[:, -1], serial_reference=True)
         difference.append(tv(previous_logits, reference))
-    refreshed = not torch.equal(old, parallel.tensors[old_slot][0][..., ids.size(1)-1, :])
-    if not k1_tv <= .02 or not max(difference) <= .02 or not refreshed:
-        raise RuntimeError(f'Qwen parity failure: K1 TV {k1_tv}, pack TV {difference}, Coda refreshed={refreshed}')
-    return dict(k1_stock_cached_tv=k1_tv, packed_serial_tv=difference, coda_refreshed=refreshed)
+    refreshed = not torch.equal(old, parallel.tensors[old_slot][0][..., ids.size(1), :])
+    if not max(k1_tv, prompt_tail_tv, *difference) <= .02 or not refreshed:
+        raise RuntimeError(f'Qwen parity failure: K1 TV {k1_tv}, prompt-tail TV {prompt_tail_tv}, '
+                           f'pack TV {difference}, Coda refreshed={refreshed}')
+    return dict(k1_stock_cached_tv=k1_tv, prompt_tail_k2_tv=prompt_tail_tv,
+                packed_serial_tv=difference, coda_refreshed=refreshed)
 
 
 @torch.inference_mode()

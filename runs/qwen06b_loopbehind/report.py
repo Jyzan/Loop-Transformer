@@ -70,6 +70,8 @@ def report(protocol, out, panel):
         f"{protocol['decoding']['max_new_tokens']} 新 token。"
         f"使用 `{protocol['decoding']['assistant_prefix']}` 读出前缀。固定抽样 seed {protocol['panel']['seed']}，"
         "排除首轮格式试跑的题目。 [模型卡](https://huggingface.co/Qwen/Qwen3-0.6B)",
+        "Prompt 前缀只过一次循环块。最后一个 prompt token 在三个循环组均同步跑完两轮再过 Coda。"
+        "LB 从生成 token 开始提前读出并刷新上一个生成 token 的 Coda KV。",
         table(['条件', '题数', '答对', 'EM %', 'F1 %', '截断', '实用 batch', '最终尝试生成秒 / 题数'],
               [[LABEL[arm], v['rows'], v['correct'], f"{100*v['em']:.2f}", f"{100*v['f1']:.2f}",
                 v['truncated'], v['batches'], f"{v['final_attempt_seconds']:.1f} / {v['final_attempt_rows']}"]
