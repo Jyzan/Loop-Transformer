@@ -7,6 +7,7 @@ Dory 用清华同版本的公开文件。BBEH 只评 `mini=1` 的 460 题，IMO-
 | `bbeh/` | [BBEH/bbeh 固定版本](https://huggingface.co/datasets/BBEH/bbeh/tree/08e07a803851822c04399782ece3c4a07ce419f9)，Apache-2.0。判分脚本来自 [Google DeepMind BBEH](https://github.com/google-deepmind/bbeh#license-and-disclaimer)。 |
 | `imo_answerbench/` | [OpenEvals/IMO-AnswerBench 固定版本](https://huggingface.co/datasets/OpenEvals/IMO-AnswerBench/tree/c5ca5519eff2921c18f365385f858715f92d0ff0)，CC BY 4.0。 |
 | `omni_math/` | [KbsdJames/Omni-MATH 固定版本](https://huggingface.co/datasets/KbsdJames/Omni-MATH/tree/40ba231d8f16e29ecd40e6407e2c8640145a8f62)，Apache-2.0。 |
+| `ouro_boundary_attnres/` | 清华同版本冻结数学划分：GSM8K（train/test，MIT）、SVAMP（test，MIT）、Hendrycks MATH（train/dev，MIT）与 MATH-500（test，MIT）。 |
 
 Warmup 压缩包保留了清华完整面板的原始问题 ID、数据来源、划分和审计记录。运行 `prepare` 解包。短版从完整面板按固定 seed 和家族抽取。合成机制面板由原实验生成器产生。
 

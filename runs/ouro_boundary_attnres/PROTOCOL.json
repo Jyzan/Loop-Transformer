@@ -1,0 +1,33 @@
+{
+  "model": "models/Ouro-1.4B",
+  "model_repo": "ByteDance/Ouro-1.4B",
+  "vesta_gpus": [4, 5, 6, 7],
+  "default_regime": "lora",
+  "regimes": {
+    "frozen": ["stock", "reinject", "static_mix", "attnres"],
+    "lora": ["lora_r8", "lora_r8_reinject", "lora_r8_static", "lora_r8_attnres"]
+  },
+  "seeds": [20260927, 20260928],
+  "train_depths": [2, 4, 6],
+  "dev_depths": [4, 6, 8],
+  "eval_depths": [2, 4, 6, 8],
+  "checks": [0, 32, 64, 96, 128],
+  "steps": 128,
+  "warmup_steps": 8,
+  "effective_batch": 24,
+  "micro_per_depth": 8,
+  "max_train_tokens": 640,
+  "train_per_source": 1536,
+  "dev_per_source": 96,
+  "split_seed": 42,
+  "lora_rank": 8,
+  "qk_rank": 8,
+  "lr": {
+    "lora": 0.0001,
+    "new": 0.001,
+    "gate": 0.01
+  },
+  "benchmarks": ["gsm8k", "svamp", "math500"],
+  "bootstrap_draws": 5000,
+  "bootstrap_seed": 42
+}
