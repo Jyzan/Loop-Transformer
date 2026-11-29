@@ -24,6 +24,8 @@ def report(protocol, out, panel):
     if any(doc['status'] != 'COMPLETE' or doc['code'] != code for doc in (profile, data)):
         raise ValueError('Missing compatible calibration or panel receipt')
     arms = protocol['arms']
+    repo = protocol['model']['repo']
+    model = repo.rsplit('/', 1)[-1]
     statistics, predictions, timestamps = {}, {}, []
     for arm in arms:
         answers, batches = {}, set()
@@ -58,18 +60,20 @@ def report(protocol, out, panel):
     common = set.intersection(*(set(per_arm) for per_arm in by_batch.values()))
     measured = {batch: {arm: by_batch[arm][batch] for arm in arms} for batch in sorted({1, max(common)})}
     completed = max(timestamps)
-    write(out/'RESULTS.json', dict(status='COMPLETE', schema='qwen06b_loopbehind', utc=completed.isoformat(),
+    write(out/'RESULTS.json', dict(status='COMPLETE', schema=out.name, utc=completed.isoformat(),
                                   code=code, protocol=protocol, data=data, accuracy=statistics,
                                   comparisons=comparisons, timing=measured,
                                   profile=str(out/'PROFILE.json')))
+    hops = '、'.join(f'{hop} 跳 {n} 题' for hop, n in data['by_hop'].items())
+    source = 'MuSiQue-Ans 官方有标注验证集' if 'official_dev' in protocol['panel'] else 'MuSiQue-Ans 留出集'
     body = '\n\n'.join([
-        '## Qwen3-0.6B LoopBehind · MuSiQue',
-        f"后训练 Qwen3-0.6B，零基 Prelude 0–6，循环 7–20，Coda 21–27。"
+        f'## {model} LoopBehind · MuSiQue',
+        f"后训练 {model}，零基 Prelude 0–6，循环 7–20，Coda 21–27。"
         f"冻结全部权重，新增训练为零，固定块残差步长 {protocol['step_size']}，commit `{code[:7]}`。"
-        f"使用组件隔离留出集，三跳与四跳各 {protocol['panel']['rows_per_hop']} 题，关闭 thinking，贪心最多 "
+        f'评测来自 {source}，{hops}。关闭 thinking，贪心最多 '
         f"{protocol['decoding']['max_new_tokens']} 新 token。"
         f"使用 `{protocol['decoding']['assistant_prefix']}` 读出前缀。固定抽样 seed {protocol['panel']['seed']}，"
-        "排除首轮格式试跑的题目。 [模型卡](https://huggingface.co/Qwen/Qwen3-0.6B)",
+        f"[模型卡](https://huggingface.co/{repo})",
         "Prompt 前缀只过一次循环块。最后一个 prompt token 在三个循环组均同步跑完两轮再过 Coda。"
         "LB 从生成 token 开始提前读出并刷新上一个生成 token 的 Coda KV。",
         table(['条件', '题数', '答对', 'EM %', 'F1 %', '截断', '实用 batch', '最终尝试生成秒 / 题数'],
@@ -89,6 +93,9 @@ def report(protocol, out, panel):
                 f"{v['kv_live_bytes']/2**20:.2f}", f"{v['kv_reserved_bytes']/2**20:.2f}", f"{v['peak_mib']:.0f}"]
                for batch, report in measured.items() for arm, v in report.items()]),
     ]) + '\n'
+    if 'matched_06b' in data:
+        body += (f"\n保留 0.6B 正式面板 {data['matched_06b']} 题，排除 16 道格式选点题，"
+                 f"与旧模板试跑重叠 {data['pilot_rows']} 题。\n")
     (out/'REPORT.md').write_text(body, encoding='utf-8')
     write(out/'COMPLETE.json', dict(status='COMPLETE', utc=completed.isoformat()))
-    publish(out, 'qwen06b_loopbehind.musique', completed.astimezone(BEIJING), body)
+    publish(out, f'{out.name}.musique', completed.astimezone(BEIJING), body)

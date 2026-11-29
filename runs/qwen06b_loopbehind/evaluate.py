@@ -33,7 +33,7 @@ def load(protocol, panel):
     model = AutoModelForCausalLM.from_pretrained(path, local_files_only=True, torch_dtype=torch.bfloat16,
                                                attn_implementation='sdpa').to('cuda').eval().requires_grad_(False)
     if model.config.model_type != 'qwen3' or len(model.model.layers) != protocol['layers']['coda'][1]:
-        raise ValueError('Expected the frozen 28-layer Qwen3-0.6B')
+        raise ValueError(f"Model shape does not match the Qwen3 protocol for {protocol['model']['repo']}")
     tok = AutoTokenizer.from_pretrained(path, local_files_only=True)
     prepared = [pack(row, tok, protocol['decoding']) for row in panel]
     return model, tok, prepared

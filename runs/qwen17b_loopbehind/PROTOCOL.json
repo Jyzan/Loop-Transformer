@@ -1,0 +1,12 @@
+{
+  "model": {
+    "repo": "Qwen/Qwen3-1.7B",
+    "revision": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+    "path": "models/Qwen3-1.7B"
+  },
+  "panel": {
+    "official_dev": "datasets/raw/musique_ans_v1.0_dev.jsonl",
+    "rows": 1024,
+    "seed": 20260928
+  }
+}
