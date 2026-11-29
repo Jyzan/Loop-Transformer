@@ -126,7 +126,8 @@ class CompiledDoryWeights:
 class PagedKVPool:
     """Block-paged KV pool: fixed cyclic blocks for SWA + dynamic page allocator for Full attention."""
 
-    def __init__(self, weights: CompiledDoryWeights, policy: str, max_active: int, reserve_gib: float = 8.0):
+    def __init__(self, weights: CompiledDoryWeights, policy: str, max_active: int, reserve_gib: float = 8.0,
+                 loop_depth: int = 4):
         self.weights = weights
         self.policy = policy
         self.device = weights.device
@@ -135,7 +136,7 @@ class PagedKVPool:
         self.head_dim = weights.cfg.head_dim
         self.rec_start = weights.n_in
         self.out_start = weights.n_in + weights.n_rec
-        self.n_rec_slots = 4 if policy == 'native_per' else 1
+        self.n_rec_slots = loop_depth if policy == 'native_per' else 1
 
         # Build (layer_idx, slot) -> cache index maps separately for full and sliding attention.
         self.full_map: dict[tuple[int, int], int] = {}
@@ -237,12 +238,20 @@ def _sample_next(logits: torch.Tensor, rng_u: torch.Tensor | None) -> torch.Tens
 class PagedDoryRunner:
     """Runs continuous-batching Dory decoding across arbitrary sequence lengths with FA2 Paged KV."""
 
-    def __init__(self, weights: CompiledDoryWeights, policy: str, max_active: int = 32, reserve_gib: float = 8.0):
+    def __init__(self, weights: CompiledDoryWeights, policy: str, max_active: int = 32, reserve_gib: float = 8.0,
+                 loop_depth: int = 4, refresh: str = 'all'):
         assert policy in POLICIES, policy
         self.w = weights
         self.policy = policy
         self.max_active = max_active
-        self.pool = PagedKVPool(weights, policy, max_active=max_active, reserve_gib=reserve_gib)
+        if not 2 <= loop_depth <= 8 or refresh not in ('all', 'swa', 'full', 'k', 'v'):
+            raise ValueError('Invalid Dory depth or refresh setting')
+        if refresh != 'all' and policy != 'lb_progress':
+            raise ValueError('Selective refresh requires lb_progress')
+        self.loop_depth = loop_depth
+        self.refresh = refresh
+        self.pool = PagedKVPool(weights, policy, max_active=max_active, reserve_gib=reserve_gib,
+                                loop_depth=loop_depth)
 
     def _build_attn_plan(self, req_ids: list[int], total_lens: list[int], q_lens: list[int], write_positions: list[list[int]]):
         """Build GPU tensors for Full and SWA varlen_fwd + flat KV scatter slots for one ragged call."""
@@ -397,14 +406,15 @@ class PagedDoryRunner:
         rec_start, out_start = self.w.n_in, self.w.n_in + self.w.n_rec
         prompt_h = apply_chunked_block(embs, 0, rec_start, 0)
         state = prompt_h
-        for loop in range(4):
+        for loop in range(self.loop_depth):
             slot = loop if self.policy == 'native_per' else 0
             state = justnorm(apply_chunked_block(justnorm(state + prompt_h), rec_start, out_start, slot))
         state = apply_chunked_block(state, out_start, len(self.w.layers_meta), 0)
         req.len_committed = p_len
         return self.w.compute_logits(state[-1:])
 
-    def _run_mixed_block(self, h: torch.Tensor, lo: int, hi: int, slot: int, pos_flat: torch.Tensor, plan: dict) -> torch.Tensor:
+    def _run_mixed_block(self, h: torch.Tensor, lo: int, hi: int, slot: int, pos_flat: torch.Tensor, plan: dict,
+                         current_rows=None) -> torch.Tensor:
         rp_swa = self.w.get_rope_flat('sliding_attention', pos_flat)
         rp_full = self.w.get_rope_flat('full_attention', pos_flat)
         pool = self.pool
@@ -421,8 +431,7 @@ class PagedDoryRunner:
             if m['sliding']:
                 cidx = pool.swa_map[(li, slot)]
                 kc, vc = pool.swa_k[cidx], pool.swa_v[cidx]
-                kc.view(-1, pool.n_kv, pool.head_dim).index_copy_(0, plan['slots_swa'], k)
-                vc.view(-1, pool.n_kv, pool.head_dim).index_copy_(0, plan['slots_swa'], v)
+                self._write_decode_kv(kc, vc, k, v, plan['slots_swa'], current_rows, 'swa')
                 aout = flash_attn_varlen_func(
                     q, kc, vc, plan['max_q'], plan['cu_q'], plan['max_k_swa'],
                     seqused_k=plan['seq_swa'], softmax_scale=m['scale'], causal=True,
@@ -431,8 +440,7 @@ class PagedDoryRunner:
             else:
                 cidx = pool.full_map[(li, slot)]
                 kc, vc = pool.full_k[cidx], pool.full_v[cidx]
-                kc.view(-1, pool.n_kv, pool.head_dim).index_copy_(0, plan['slots_full'], k)
-                vc.view(-1, pool.n_kv, pool.head_dim).index_copy_(0, plan['slots_full'], v)
+                self._write_decode_kv(kc, vc, k, v, plan['slots_full'], current_rows, 'full')
                 aout = flash_attn_varlen_func(
                     q, kc, vc, plan['max_q'], plan['cu_q'], plan['max_k_full'],
                     seqused_k=plan['seq_full'], softmax_scale=m['scale'], causal=True,
@@ -440,6 +448,14 @@ class PagedDoryRunner:
                 )
             h = self.w.attn_post(h, aout, gate, m['sgate_sq'], m['w_o'], m['alpha_abs'], m['q_size'])
         return h
+
+    def _write_decode_kv(self, kc, vc, k, v, slots, current_rows, attention):
+        for component, cache, values in (('k', kc, k), ('v', vc, v)):
+            dst = cache.view(-1, self.pool.n_kv, self.pool.head_dim)
+            if current_rows is not None and self.refresh not in (attention, component):
+                dst.index_copy_(0, slots[current_rows], values[current_rows])
+            else:
+                dst.index_copy_(0, slots, values)
 
     def _decode_step(self, active: list[_ReqState], next_toks: list[int]) -> torch.Tensor:
         """Advance all active requests by 1 decode token using fused FA2 PagedKV."""
@@ -458,7 +474,7 @@ class PagedDoryRunner:
 
         if self.policy in ('native_per', 'native_last'):
             state = current
-            for loop in range(4):
+            for loop in range(self.loop_depth):
                 slot = loop if self.policy == 'native_per' else 0
                 state = justnorm(self._run_mixed_block(justnorm(state + current), rec_start, out_start, slot, pos_1, plan_1))
             out = self._run_mixed_block(state, out_start, tot_layers, 0, pos_1, plan_1)
@@ -496,7 +512,11 @@ class PagedDoryRunner:
 
         # 3. Output block
         if self.policy == 'lb_progress':
-            out_all = self._run_mixed_block(rec_out, out_start, tot_layers, 0, pos_rec, plan_rec)
+            current_rows = None
+            if self.refresh != 'all':
+                current_rows = torch.tensor(last_indices, dtype=torch.long, device=device)
+            out_all = self._run_mixed_block(rec_out, out_start, tot_layers, 0, pos_rec, plan_rec,
+                                            current_rows=current_rows)
             out_final = out_all[last_indices]
         elif self.policy == 'lb_o4':
             # Refresh oldest rows that just completed loop 4 before current rows read Output KV!
@@ -504,7 +524,7 @@ class PagedDoryRunner:
             off = 0
             for bi, r in enumerate(active):
                 ql = q_lens[bi]
-                if len(r.pending) == 3:
+                if len(r.pending) == self.loop_depth - 1:
                     oldest_pos = r.pending[0][0]
                     o4_reqs.append(r.req_id)
                     o4_lens.append(oldest_pos + 1)
@@ -530,7 +550,7 @@ class PagedDoryRunner:
             cur_cp = cur_positions[bi]
             new_pend = []
             for j, (p_pos, p_in, _, p_depth) in enumerate(r.pending):
-                if p_depth < 3:
+                if p_depth < self.loop_depth - 1:
                     new_pend.append((p_pos, p_in, rec_out[off + j:off + j + 1], p_depth + 1))
             new_pend.append((cur_cp, current[bi:bi + 1], rec_out[off + ql - 1:off + ql], 1))
             r.pending = new_pend

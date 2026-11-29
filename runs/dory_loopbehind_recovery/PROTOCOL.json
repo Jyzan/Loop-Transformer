@@ -1,0 +1,27 @@
+{
+  "model": "models/Dory1.0-4B-BF16",
+  "omni_judge": {
+    "repo": "KbsdJames/Omni-Judge",
+    "revision": "de5bdca15ff3c366b90718c4b4be555d25c655b0",
+    "path": "models/Omni-Judge"
+  },
+  "vesta_gpus": [0, 1, 2, 3],
+  "shared_client": {
+    "script": "/workspace/fudan/vision_opd/vision_opd.py",
+    "max_process_mib": 714,
+    "gpu_indices": [0, 1, 2, 3]
+  },
+  "benchmarks": ["imo_answerbench", "omni_math"],
+  "core_policies": ["native_last", "lb_o1", "lb_progress"],
+  "refresh": ["swa", "full", "k", "v"],
+  "depths": [2, 4],
+  "bbeh_items_per_task": 4,
+  "bootstrap_draws": 5000,
+  "seed": 42,
+  "profile": {
+    "batches": [8, 16, 24, 32],
+    "contexts": [8192, 16384],
+    "steps": 16,
+    "reserve_gib": 8
+  }
+}

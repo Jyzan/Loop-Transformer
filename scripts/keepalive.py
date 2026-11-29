@@ -54,7 +54,8 @@ class IdleHolds:
             elif index not in by_index or set(by_index[index]['pids']) - {child.pid}:
                 self.release([index])
         for index, gpu in by_index.items():
-            if index in held or index in self.children or not gpu['idle'] or now < self.retry_at.get(index, 0):
+            if (index in held or index in self.children or not gpu['idle'] or gpu['pids']
+                    or now < self.retry_at.get(index, 0)):
                 continue
             try:
                 child = subprocess.Popen(

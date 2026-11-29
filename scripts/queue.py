@@ -164,6 +164,8 @@ def gpu_snapshot():
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
     visible = set(visible.split(',')) if visible is not None else None
     idle_limit = int(os.environ.get('LOOP_QUEUE_IDLE_MIB', '256'))
+    sharing = STATE/'shared_gpu_client.json'
+    client = read(sharing) if sharing.is_file() else None
     for gpu in ET.fromstring(xml).findall('gpu'):
         processes = gpu.find('processes')
         fields = [gpu.findtext(k,'').split() for k in
@@ -174,11 +176,25 @@ def gpu_snapshot():
         uuid = gpu.findtext('uuid')
         if visible is not None and not ({str(index), uuid} & visible):
             continue
+        entries = processes.findall('process_info')
         pids = [int(p.text) for p in processes.findall('process_info/pid') if p.text and p.text.isdigit()]
         hint = (processes.text or '').strip().lower()
         busy = bool(len(processes) or hint not in ('', 'none') or used > idle_limit or util > 5)
+        shared = []
+        if client and index in client['gpu_indices'] and len(entries) == len(pids) == 1:
+            memory = entries[0].findtext('used_memory', '').split()
+            if (memory and memory[0].isdigit() and int(memory[0]) <= client['max_process_mib']
+                    and used <= idle_limit + int(memory[0])):
+                try:
+                    cmd = Path(f'/proc/{pids[0]}/cmdline').read_bytes().split(b'\0')
+                except OSError:
+                    cmd = []
+                worker = cmd.index(b'--worker-gpu') if b'--worker-gpu' in cmd else -1
+                if worker >= 0 and cmd[worker+1:worker+2] == [uuid.encode()] and os.fsencode(client['script']) in cmd:
+                    shared = pids
+                    busy = False
         devices.append(dict(index=index, uuid=uuid, name=gpu.findtext('product_name'), used_mib=used, free_mib=free,
-                            utilization=util, pids=pids, idle=not busy))
+                            utilization=util, pids=pids, shared_pids=shared, idle=not busy))
     if not devices or any(not gpu['uuid'] for gpu in devices):
         raise ValueError('No usable NVIDIA GPU telemetry in this server or container')
     return devices
@@ -298,6 +314,8 @@ def dispatch(jobs, workers, holds=None):
         log = folder/f"attempt-{len(job['attempts'])+1}.log"
         attempt = dict(started=time.time(), batch=batch, gpus=chosen, gpu_uuids=[g['uuid'] for g in gpus],
                        log=str(log.relative_to(ROOT)))
+        if any(g.get('shared_pids') for g in gpus):
+            attempt['shared_gpu_pids'] = {str(g['index']): g['shared_pids'] for g in gpus if g.get('shared_pids')}
         job['attempts'].append(attempt)
         job.update(state='running',held=chosen)
         try:

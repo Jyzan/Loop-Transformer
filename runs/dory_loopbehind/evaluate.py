@@ -82,13 +82,13 @@ def grade_math(gold, final):
     return False, 'symbolic_mismatch'
 
 
-def prepare(tok, name, items):
+def prepare(tok, name, items, base_seed=SEED):
     instruction = (
         '\n\nPut the final answer on a separate last line in the format: The answer is: <answer>.'
         if name == 'bbeh' else '\n\nPut your final answer in \\boxed{}.'
     )
     prepared = [dict(row, prompt=format_chat(tok, row['question'] + instruction),
-                     seed=SEED + i) for i, row in enumerate(items)]
+                     seed=base_seed + i) for i, row in enumerate(items)]
     if max(len(row['prompt']) for row in prepared) > CONTEXT - REASONING - 8192:
         raise ValueError(f'{name} has prompts that exhaust the final answer reserve')
     return prepared
@@ -111,18 +111,33 @@ def grade_generation(tok, name, row, generated, score_bbeh):
                 final_output=final, output=tok.decode(ids, skip_special_tokens=False), generated_ids=ids)
 
 
+def omni_tokenizers():
+    import tokenizers
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(OMNI_JUDGE, trust_remote_code=True, local_files_only=True)
+    raw_tok = tokenizers.Tokenizer.from_file(str(OMNI_JUDGE / 'tokenizer.json'))
+    config = json.loads(raw_tok.to_str())
+    for kind in ('pre_tokenizer', 'decoder'):
+        if '"ByteLevel"' not in json.dumps(config[kind]):
+            raise ValueError(f'Omni-Judge tokenizer is missing ByteLevel {kind}')
+    probe = '## Student Final Answer\n4\n\n## Equivalence Judgement\nTRUE\n\n## Justification\nCorrect.'
+    decoded = raw_tok.decode(raw_tok.encode(probe, add_special_tokens=False).ids)
+    if decoded != probe or tok.parse_response(decoded)['judgement'] != 'TRUE':
+        raise ValueError('Omni-Judge ByteLevel round-trip or report parser failed')
+    return tok, raw_tok
+
+
 @torch.inference_mode()
 def judge_omni(items, policy_records, out_dir):
     pending = [(policy, rec) for policy, records in policy_records.items() for rec in records
                if rec['grade'] in ('no_box', 'unparsed') and rec['final_output']]
     if not pending:
-        return
-    import tokenizers
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+        return []
+    from transformers import AutoModelForCausalLM
 
     by_id = {item['id']: item for item in items}
-    tok = AutoTokenizer.from_pretrained(OMNI_JUDGE, trust_remote_code=True, local_files_only=True)
-    raw_tok = tokenizers.Tokenizer.from_file(str(OMNI_JUDGE / 'tokenizer.json'))
+    tok, raw_tok = omni_tokenizers()
     eos_id = raw_tok.token_to_id('<|end_of_text|>')
     eot_id = raw_tok.token_to_id('<|eot_id|>')
     pad_id = raw_tok.token_to_id('<|finetune_right_pad_id|>') or eos_id
@@ -152,9 +167,14 @@ def judge_omni(items, policy_records, out_dir):
             responses.append(raw_tok.decode(row[:cut], skip_special_tokens=True))
         for (policy, rec), response in zip(batch, responses):
             judgement = tok.parse_response('## Student Final Answer\n' + response)['judgement']
+            if judgement not in ('TRUE', 'FALSE'):
+                judgement = None
             rec.update(correct=judgement == 'TRUE', grade=f'omni_judge_{judgement or "unresolved"}')
             scored.append(dict(policy=policy, id=rec['id'], judgement=judgement, output=response))
     jsonl(out_dir / 'omni_judge_scores.jsonl', scored)
+    if not any(row['judgement'] for row in scored):
+        raise RuntimeError('Omni-Judge returned unresolved for every candidate')
+    return scored
 
 
 def probability_distance(a, b):
@@ -333,12 +353,15 @@ def recover_predictions(path):
     return records
 
 
-def eval_items(weights: CompiledDoryWeights, tok, output, name, data, policy, batch_size, max_new_tokens, shard, reserve_gib):
+def eval_items(weights: CompiledDoryWeights, tok, output, name, data, policy, batch_size, max_new_tokens, shard,
+               reserve_gib, loop_depth=4, refresh='all'):
     score_bbeh = bbeh_grader() if name == 'bbeh' else None
     path = output / f'{name}.{policy}.{shard}.jsonl'
     records = recover_predictions(path)
     if not records.keys() <= {r['id'] for r in data}:
         raise ValueError(f'Output shard contains IDs outside the requested split: {path}')
+    if any(r['id'] in records and records[r['id']]['seed'] != r['seed'] for r in data):
+        raise ValueError(f'Output shard contains mismatched seeds: {path}')
     outstanding = [r for r in data if r['id'] not in records]
     if not outstanding:
         return list(records.values()), None
@@ -346,7 +369,8 @@ def eval_items(weights: CompiledDoryWeights, tok, output, name, data, policy, ba
     if tok.encode('</think>', add_special_tokens=False) != [reason_end]:
         raise ValueError('Dory tokenizer does not encode the reasoning delimiter as one token')
     reasoning_cap = REASONING if max_new_tokens >= REASONING + 8192 else None
-    runner = PagedDoryRunner(weights, policy, max_active=batch_size, reserve_gib=reserve_gib)
+    runner = PagedDoryRunner(weights, policy, max_active=batch_size, reserve_gib=reserve_gib,
+                            loop_depth=loop_depth, refresh=refresh)
     t_eval = time.monotonic()
 
     def on_finish(orig_idx, generation):
@@ -386,7 +410,7 @@ def summary(records):
                 grading=dict(Counter(r['grade'] for r in records)))
 
 
-def calibrate(weights, tok, items, args):
+def calibrate(weights, tok, items, args, loop_depth=4, refresh='all'):
     """Measure decode on the same long KV shapes for every candidate."""
     candidates = []
     prompts = [row['prompt'] for row in items]
@@ -397,7 +421,8 @@ def calibrate(weights, tok, items, args):
             runner = None
             try:
                 free, total = torch.cuda.mem_get_info(weights.device)
-                runner = PagedDoryRunner(weights, policy, max_active=size, reserve_gib=args.reserve_gib)
+                runner = PagedDoryRunner(weights, policy, max_active=size, reserve_gib=args.reserve_gib,
+                                        loop_depth=loop_depth, refresh=refresh)
                 for context in args.contexts:
                     pages = (context + len(continuation) + BLOCK_SIZE - 1) // BLOCK_SIZE
                     if runner.pool.max_full_blocks < size * pages:
@@ -422,15 +447,30 @@ def calibrate(weights, tok, items, args):
                 torch.cuda.empty_cache()
             candidates.append(entry)
             print(json.dumps(entry), flush=True)
-    write(args.out / 'PROFILE.json', dict(status='COMPLETE', utc=utc(), code=revision(), model=str(args.model),
-                                          gpu=torch.cuda.get_device_name(weights.device), reserve_gib=args.reserve_gib,
-                                          candidates=candidates))
+    report = dict(status='COMPLETE', utc=utc(), code=revision(), model=str(args.model),
+                  gpu=torch.cuda.get_device_name(weights.device), reserve_gib=args.reserve_gib,
+                  loop_depth=loop_depth, refresh=refresh, candidates=candidates)
+    write(args.out / 'PROFILE.json', report)
+    return report
+
+
+def select_items(items, plan):
+    if 'item_ids' not in plan:
+        return items
+    ids = set(plan['item_ids'])
+    selected = [row for row in items if row['id'] in ids]
+    if len(selected) != len(ids):
+        raise ValueError('Plan contains unknown question IDs')
+    return selected
 
 
 def collect(args, plan):
     name, policies, shard_count = plan['benchmark'], plan['policies'], plan['shards']
     datasets = load_benchmarks([name])
-    ids = {r['id'] for r in datasets[name]}
+    items = select_items(datasets[name], plan)
+    ids = {r['id'] for r in items}
+    if len(ids) != plan['rows']:
+        raise ValueError('Plan row count disagrees with benchmark')
     by_policy, shards = {}, []
     for policy in policies:
         stems = [args.out/f'{name}.{policy}.{rank}' for rank in range(shard_count)]
@@ -438,11 +478,12 @@ def collect(args, plan):
         shards.extend(receipts)
         by_policy[policy] = records
     if name == 'omni_math':
-        judge_omni(datasets[name], by_policy, args.out)
+        judge_omni(items, by_policy, args.out)
     out = dict(status='COMPLETE', schema='dory_loopbehind_v1', utc=utc(), model=plan['model'],
                code=plan['code'], context_limit=CONTEXT, reasoning_limit=REASONING,
                max_new_tokens=plan['cap'], temperature=1.0, top_p=0.95, top_k=0, new_trainings=0,
-               base_seed=SEED, num_shards=shard_count, shards=shards,
+               base_seed=plan.get('seed', SEED), loop_depth=plan.get('loop_depth', 4),
+               refresh=plan.get('refresh', 'all'), num_shards=shard_count, shards=shards,
                results={name: {p: summary(r) for p,r in by_policy.items()}},
                tpot=read(args.timing_file)['results'] if args.timing_file else [])
     write(args.out / 'RESULTS.json', out)
@@ -477,14 +518,14 @@ def main(argv=None):
     plan = read(args.plan) if args.plan else None
     if args.stage in ('shard', 'collect') and plan is None:
         cli.error('--plan is required for a shard or collection')
+    if plan is not None and revision() != plan['code']:
+        cli.error('The checkout changed since this plan was submitted')
     if args.stage == 'collect':
         collect(args, plan)
         return
     if args.stage == 'shard':
         if not 0 <= args.shard < plan['shards'] or len(policies)!=1 or policies[0] not in plan['policies']:
             cli.error('Select one policy and a rank present in the plan')
-        if revision() != plan['code']:
-            cli.error('The checkout changed since this plan was submitted')
         names = [plan['benchmark']]
         args.model, args.cap, args.reserve_gib = Path(plan['model']), plan['cap'], plan['reserve_gib']
     datasets = load_benchmarks(names)
@@ -505,7 +546,8 @@ def main(argv=None):
         del reference
         torch.cuda.empty_cache()
     engine = DoryEngine(args.model, max_rope_pos=CONTEXT)
-    prepared = {name: prepare(tok, name, datasets[name]) for name in names}
+    prepared = {name: prepare(tok, name, datasets[name], plan.get('seed', SEED) if plan else SEED)
+                for name in names}
     if args.stage == 'smoke':
         checks['bf16_dense'] = validate(engine, tok, strict=False)
         weights_check = CompiledDoryWeights(engine, compile_ops=True, free_unpacked=False)
@@ -533,12 +575,14 @@ def main(argv=None):
             picks = np.linspace(0,len(pool)-1,min(len(pool),args.smoke_n),dtype=int)
             subset = [pool[i] for i in picks]
         else:
-            subset = items[args.shard::plan['shards']]
+            subset = select_items(items, plan)[args.shard::plan['shards']]
         results[name] = {}
         for policy in policies:
             rank = 'smoke' if args.stage == 'smoke' else str(args.shard)
             records, stats = eval_items(weights,tok,args.out,name,subset,policy,args.batch_size,args.cap,
-                                        rank,args.reserve_gib)
+                                        rank,args.reserve_gib,
+                                        plan.get('loop_depth', 4) if plan else 4,
+                                        plan.get('refresh', 'all') if plan else 'all')
             results[name][policy] = summary(records)
             if args.stage == 'shard':
                 write(args.out/f'{name}.{policy}.{rank}.COMPLETE.json',
