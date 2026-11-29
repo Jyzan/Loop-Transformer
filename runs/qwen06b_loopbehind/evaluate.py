@@ -20,8 +20,8 @@ def pack(row, tokenizer, decoding):
             f'{passages}\n\nQuestion: {row["question"].strip()}')
     prompt = tokenizer.apply_chat_template([dict(role='user', content=text)], tokenize=False,
                                            add_generation_prompt=True, enable_thinking=decoding['thinking'])
-    ids = tokenizer(prompt + decoding['assistant_prefix'], add_special_tokens=False)['input_ids']
-    if len(ids) + decoding['max_new_tokens'] > decoding['context_limit']:
+    ids = tokenizer(prompt + decoding.get('assistant_prefix', ''), add_special_tokens=False)['input_ids']
+    if len(ids) + (decoding['max_new_tokens'] or 1) > decoding['context_limit']:
         raise ValueError(f"{row['id']}: prompt plus answer budget exceeds context")
     return dict(row, prompt_ids=ids)
 
@@ -52,8 +52,12 @@ def padded(items, tok, device):
 
 
 def session(model, protocol, arm, ids):
+    decoding = protocol['decoding']
+    reserve = decoding['max_new_tokens']
+    if reserve is None:
+        reserve = min(decoding['context_limit'] - ids.size(1), 512)
     return Session(model, arm, protocol['layers'], protocol['step_size'], len(ids),
-                   ids.size(1) + protocol['decoding']['max_new_tokens'])
+                   ids.size(1) + reserve)
 
 
 def tv(a, b):
@@ -200,9 +204,14 @@ def shard(protocol, panel, out, arm, rank, batch_size):
     if len(seen) != len(done) or not seen <= {row['id'] for row in subset}:
         raise ValueError(f'Mismatched saved predictions in {path}')
     left = sorted((row for row in packed if row['id'] not in seen), key=lambda row: len(row['prompt_ids']))
+    generate_batch = generate
+    if protocol['decoding']['thinking']:
+        from runs.qwen17b_loopbehind_thinking.generation import generate_with_fallback
+
+        generate_batch = generate_with_fallback
     start = time.perf_counter()
     for offset in range(0, len(left), batch_size):
-        done.extend(generate(model, tok, left[offset:offset+batch_size], protocol, arm))
+        done.extend(generate_batch(model, tok, left[offset:offset+batch_size], protocol, arm))
         tmp = path.with_suffix('.partial')
         jsonl(tmp, done)
         tmp.replace(path)

@@ -50,6 +50,12 @@ def report(protocol, out, panel):
                                truncated=sum(r['truncated'] for r in answers.values()),
                                mean_output_tokens=float(np.mean([r['generated_tokens'] for r in answers.values()])),
                                batches=sorted(batches), final_attempt_seconds=elapsed, final_attempt_rows=new_rows)
+        if protocol['decoding']['thinking']:
+            statistics[arm].update(
+                thinking_complete=sum(r['thinking_complete'] for r in answers.values()),
+                mean_reasoning_tokens=float(np.mean([r['reasoning_tokens'] for r in answers.values()])),
+                median_reasoning_tokens=float(np.median([r['reasoning_tokens'] for r in answers.values()])),
+            )
     groups = {f'{hop} 跳': [r['id'] for r in panel if r['hop'] == hop] for hop in (3, 4)}
     rng = np.random.default_rng(protocol['panel']['seed'])
     comparisons = {
@@ -66,14 +72,17 @@ def report(protocol, out, panel):
                                   profile=str(out/'PROFILE.json')))
     hops = '、'.join(f'{hop} 跳 {n} 题' for hop, n in data['by_hop'].items())
     source = 'MuSiQue-Ans 官方有标注验证集' if 'official_dev' in protocol['panel'] else 'MuSiQue-Ans 留出集'
+    cfg = protocol['decoding']
+    if cfg['thinking']:
+        decoding = (f"Thinking enabled. Sampling T={cfg['temperature']}, top-p={cfg['top_p']}, "
+                    f"top-k={cfg['top_k']}, seed {cfg['seed']}. Prompt and completion share {cfg['context_limit']} tokens.")
+    else:
+        decoding = f"Greedy, thinking disabled, at most {cfg['max_new_tokens']} new tokens."
     body = '\n\n'.join([
         f'## {model} LoopBehind · MuSiQue',
         f"后训练 {model}，零基 Prelude 0–6，循环 7–20，Coda 21–27。"
         f"冻结全部权重，新增训练为零，固定块残差步长 {protocol['step_size']}，commit `{code[:7]}`。"
-        f'评测来自 {source}，{hops}。关闭 thinking，贪心最多 '
-        f"{protocol['decoding']['max_new_tokens']} 新 token。"
-        f"使用 `{protocol['decoding']['assistant_prefix']}` 读出前缀。固定抽样 seed {protocol['panel']['seed']}，"
-        f"[模型卡](https://huggingface.co/{repo})",
+        f'\u8bc4\u6d4b\u6765\u81ea {source}\uff0c{hops}\u3002' + decoding + f' [\u6a21\u578b\u5361](https://huggingface.co/{repo})',
         "Prompt 前缀只过一次循环块。最后一个 prompt token 在三个循环组均同步跑完两轮再过 Coda。"
         "LB 从生成 token 开始提前读出并刷新上一个生成 token 的 Coda KV。",
         table(['条件', '题数', '答对', 'EM %', 'F1 %', '截断', '实用 batch', '最终尝试生成秒 / 题数'],

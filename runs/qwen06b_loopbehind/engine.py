@@ -49,14 +49,33 @@ class Session:
         self.cache_arg = 'past_key_values' if 'past_key_values' in arguments else 'past_key_value'
         self.second = 'second' if arm == 'k2_per' else 'shared'
 
-    def block(self, hidden, name, start, visit='shared'):
+    def reserve(self, capacity):
+        if capacity <= self.capacity:
+            return
+        for index, pair in self.tensors.items():
+            expanded = []
+            for tensor in pair:
+                new = tensor.new_empty((*tensor.shape[:-2], capacity, tensor.shape[-1]))
+                new[..., :self.length, :].copy_(tensor[..., :self.length, :])
+                expanded.append(new)
+            self.tensors[index] = tuple(expanded)
+        self.valid = torch.nn.functional.pad(self.valid, (0, capacity - self.capacity))
+        self.capacity = capacity
+
+    def block(self, hidden, name, start, visit='shared', *, restore_current=False):
         lo, hi = self.layout[name]
         end = start + hidden.size(1)
         frame = attention_frame(self.core, hidden, self.valid[:, :end], start)
         for layer in range(lo, hi):
             slot = Slot(self, (visit, layer), start)
+            if restore_current:
+                current = [x[..., start:end, :] for x in self.tensors[visit, layer]]
+                saved = [x.clone() for x in current]
             value = self.core.layers[layer](hidden, attention_mask=frame.mask, position_embeddings=frame.rope,
                                             **{self.cache_arg: slot})
+            if restore_current:
+                for target, source in zip(current, saved):
+                    target.copy_(source)
             hidden = value[0] if isinstance(value, tuple) else value
         return hidden
 
@@ -100,7 +119,8 @@ class Session:
             first = self.block(anchor, 'block', start)
             if self.arm.startswith('k2') or (self.arm == 'lb_refresh' and start == self.prompt_tail):
                 midpoint = damped(anchor, first, self.step)
-                second = self.block(midpoint, 'block', start, self.second)
+                second = self.block(midpoint, 'block', start, self.second,
+                                    restore_current=self.arm == 'k2_kv1')
                 first = damped(midpoint, second, self.step)
             elif self.arm == 'lb_refresh':
                 self.pending = damped(anchor, first, self.step)

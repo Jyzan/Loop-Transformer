@@ -1,0 +1,14 @@
+{
+  "decoding": {
+    "context_limit": 32768,
+    "max_new_tokens": null,
+    "thinking": true,
+    "assistant_prefix": "",
+    "method": "sample",
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "seed": 20260928
+  },
+  "timing": {"fixed_decode_steps": 16, "repeats": 3, "batches": [1, 2, 4, 8, 16]}
+}
