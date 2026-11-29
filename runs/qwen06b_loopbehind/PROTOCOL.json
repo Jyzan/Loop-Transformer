@@ -1,0 +1,27 @@
+{
+  "model": {
+    "repo": "Qwen/Qwen3-0.6B",
+    "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "path": "models/Qwen3-0.6B"
+  },
+  "layers": {"prelude": [0, 7], "block": [7, 21], "coda": [21, 28]},
+  "depth": 2,
+  "step_size": 0.5,
+  "panel": {
+    "archive": "datasets/warmup_key_replay/natural-cohorts.tar.gz",
+    "member": "natural/natural-test.jsonl",
+    "seed": 20260927,
+    "rows_per_hop": 64
+  },
+  "arms": ["k1", "k2_per", "k2_last", "lb_refresh"],
+  "decoding": {
+    "context_limit": 32768,
+    "max_new_tokens": 96,
+    "thinking": false,
+    "method": "greedy"
+  },
+  "timing": {"fixed_decode_steps": 16, "repeats": 3, "batches": [1, 2, 4, 8, 16, 32, 64]},
+  "gpu_indices": [0, 1, 2, 3, 4, 5, 6, 7],
+  "shards": 2,
+  "bootstrap_draws": 5000
+}

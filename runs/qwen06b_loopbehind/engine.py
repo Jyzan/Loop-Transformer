@@ -1,0 +1,114 @@
+"""Causal Qwen decode with in-place, same-position recurrent and Coda KV updates."""
+
+from inspect import signature
+
+import torch
+
+from runs.warmup_key_replay.model import attention_frame
+
+
+def damped(anchor, output, step):
+    return (anchor.float() + step * (output.float() - anchor.float())).to(anchor.dtype)
+
+
+class Slot:
+    def __init__(self, bank, index, start):
+        self.bank = bank
+        self.index = index
+        self.start = start
+
+    def update(self, key, value, layer_idx, cache_kwargs=None):
+        end = self.start + key.shape[-2]
+        if end > self.bank.capacity:
+            raise ValueError('KV update would exceed the reserved token span')
+        if self.index not in self.bank.tensors:
+            def allocate(x):
+                return x.new_empty((*x.shape[:-2], self.bank.capacity, x.shape[-1]))
+
+            self.bank.tensors[self.index] = (allocate(key), allocate(value))
+        keys, values = self.bank.tensors[self.index]
+        keys[..., self.start:end, :].copy_(key)
+        values[..., self.start:end, :].copy_(value)
+        return keys[..., :end, :], values[..., :end, :]
+
+
+class Session:
+    def __init__(self, model, arm, layout, step, batch, capacity):
+        self.model = model
+        self.core = model.model
+        self.arm = arm
+        self.layout = layout
+        self.step = step
+        self.capacity = capacity
+        self.valid = torch.zeros((batch, capacity), dtype=torch.bool, device=model.device)
+        self.tensors = {}
+        self.pending = None
+        self.length = 0
+        arguments = signature(self.core.layers[0].forward).parameters
+        self.cache_arg = 'past_key_values' if 'past_key_values' in arguments else 'past_key_value'
+        self.second = 'second' if arm == 'k2_per' else 'shared'
+
+    def block(self, hidden, name, start, visit='shared'):
+        lo, hi = self.layout[name]
+        end = start + hidden.size(1)
+        frame = attention_frame(self.core, hidden, self.valid[:, :end], start)
+        for layer in range(lo, hi):
+            slot = Slot(self, (visit, layer), start)
+            value = self.core.layers[layer](hidden, attention_mask=frame.mask, position_embeddings=frame.rope,
+                                            **{self.cache_arg: slot})
+            hidden = value[0] if isinstance(value, tuple) else value
+        return hidden
+
+    def prefill(self, ids, valid):
+        if self.length or ids.size(1) < 2 or not valid[:, -1].all():
+            raise ValueError('Expected an uninitialized session and a left-padded prompt')
+        end = ids.size(1) - 1
+        self.valid[:, :end] = valid[:, :end]
+        anchor = self.block(self.core.embed_tokens(ids[:, :end]), 'prelude', 0)
+        first = self.block(anchor, 'block', 0)
+        if self.arm != 'k1':
+            midpoint = damped(anchor, first, self.step)
+            second = self.block(midpoint, 'block', 0, self.second)
+            first = damped(midpoint, second, self.step)
+        self.block(first, 'coda', 0)
+        self.length = end
+
+    def decode(self, token, valid, *, serial_reference=False):
+        start = self.length
+        if start >= self.capacity:
+            raise ValueError('Decode would exceed the reserved context')
+        self.valid[:, start] = valid
+        anchor = self.block(self.core.embed_tokens(token[:, None]), 'prelude', start)
+        if self.arm == 'lb_refresh' and self.pending is not None:
+            previous = self.pending
+            if serial_reference:
+                # Slow causal reference for parity: complete the older position first.
+                second = self.block(previous, 'block', start-1)
+                self.block(damped(previous, second, self.step), 'coda', start-1)
+                first = self.block(anchor, 'block', start)
+                coda = self.block(first, 'coda', start)
+            else:
+                # The older row writes KV2 before the newer row reads it under the causal mask.
+                second, first = self.block(torch.cat((previous, anchor), dim=1), 'block', start-1).split(1, dim=1)
+                background = damped(previous, second, self.step)
+                coda = self.block(torch.cat((background, first), dim=1), 'coda', start-1)[:, -1:]
+            self.pending = damped(anchor, first, self.step)
+        else:
+            first = self.block(anchor, 'block', start)
+            if self.arm == 'lb_refresh':
+                self.pending = damped(anchor, first, self.step)
+            if self.arm.startswith('k2'):
+                midpoint = damped(anchor, first, self.step)
+                second = self.block(midpoint, 'block', start, self.second)
+                first = damped(midpoint, second, self.step)
+            coda = self.block(first, 'coda', start)
+        self.length += 1
+        return self.model.lm_head(self.core.norm(coda[:, -1])).float()
+
+    def kv_bytes(self):
+        reserved = sum(x.numel() * x.element_size() for pair in self.tensors.values() for x in pair)
+        per_token = reserved // self.valid.numel()
+        live = per_token * int(self.valid[:, :self.length].sum())
+        pending = 0 if self.pending is None else self.pending.numel() * self.pending.element_size()
+        return dict(kv_reserved_bytes=reserved, kv_live_bytes=live, kv_bytes_per_token=per_token,
+                    cache_slots=len(self.tensors), pending_bytes=pending)
