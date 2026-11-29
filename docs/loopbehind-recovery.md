@@ -14,7 +14,7 @@ python runs/dory_loopbehind_recovery/main.py
 watch -n 30 'python runs/dory_loopbehind_recovery/main.py progress'
 ```
 
-Vesta 默认使用 GPU 0–3，按脚本的绝对路径以及与设备 UUID 对应的 `--worker-gpu` 参数识别 `vision_opd.py`。允许每卡一条已确认的 714 MiB worker，队列按实测剩余显存选 batch，并在任务尝试中记录共用进程。其他 GPU 进程沿用占用检查。
+Vesta 默认使用 GPU 0–3，按脚本的绝对路径以及与设备 UUID 对应的 `--worker-gpu` 参数识别 `vision_opd.py`。允许每卡一条不超过 1024 MiB（1 GiB）的已确认保活 worker，队列按实测剩余显存选 batch，并在任务尝试中记录共用进程。其他 GPU 进程沿用占用检查。
 
 只补 BBEH 的 CPU 统计时，用 `python runs/dory_loopbehind_recovery/main.py --stats-only`。脚本校验冻结计划、逐题 ID、seed 和汇总答对数，再按 23 个子任务分层做 5,000 次配对 bootstrap。输出在 `artifacts/dory_loopbehind_recovery/bbeh_paired/`，包括改对/改错计数、总体与子任务区间。
 

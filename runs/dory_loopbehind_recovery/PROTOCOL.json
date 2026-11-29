@@ -8,7 +8,7 @@
   "vesta_gpus": [0, 1, 2, 3],
   "shared_client": {
     "script": "/workspace/fudan/vision_opd/vision_opd.py",
-    "max_process_mib": 714,
+    "max_process_mib": 1024,
     "gpu_indices": [0, 1, 2, 3]
   },
   "benchmarks": ["imo_answerbench", "omni_math"],

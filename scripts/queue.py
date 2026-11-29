@@ -183,8 +183,9 @@ def gpu_snapshot():
         shared = []
         if client and index in client['gpu_indices'] and len(entries) == len(pids) == 1:
             memory = entries[0].findtext('used_memory', '').split()
+            overhead_limit = max(idle_limit, 512)
             if (memory and memory[0].isdigit() and int(memory[0]) <= client['max_process_mib']
-                    and used <= idle_limit + int(memory[0])):
+                    and used <= overhead_limit + int(memory[0])):
                 try:
                     cmd = Path(f'/proc/{pids[0]}/cmdline').read_bytes().split(b'\0')
                 except OSError:
