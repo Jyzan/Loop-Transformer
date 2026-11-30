@@ -196,7 +196,7 @@ def score_panel(model, tok, cfg: dict, arm: str, units: list, *, max_batch: int,
         k = 2 if arm == 'tflt2' else 3
         tflt_runner = _tflt_nocache_runner(model, k, tuple(cfg['tflt_window']), float(cfg.get('tflt_beta', 0.5)))
 
-    token_budget = 320_000 if is_full else 260_000
+    token_budget = 520_000 if is_full else 480_000
     results = {}
     idx = 0
     cur_batch = max(1, int(max_batch))

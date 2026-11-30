@@ -16,19 +16,19 @@
       "staircase3_route": [9, 11, 15],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
-      "max_slots": {"hotpotqa": 64, "2wiki": 64, "musique": 48}
+      "max_slots": {"hotpotqa": 128, "2wiki": 128, "musique": 96}
     },
     "qwen8b": {
       "staircase3_route": [9, 12, 16],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
-      "max_slots": {"hotpotqa": 48, "2wiki": 48, "musique": 32}
+      "max_slots": {"hotpotqa": 96, "2wiki": 96, "musique": 64}
     },
     "qwen17b": {
       "staircase3_route": [7, 10, 13],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [12, 13, 14, 15],
-      "max_slots": {"hotpotqa": 96, "2wiki": 96, "musique": 64}
+      "max_slots": {"hotpotqa": 128, "2wiki": 128, "musique": 128}
     }
   }
 }

@@ -83,7 +83,11 @@ def load_model(cfg, data, existing=None):
                 options['enable_thinking']=True
             else:
                 options['date_string']=cfg['fixed_template_date']
-            item=dict(row,prompt_ids=tok.apply_chat_template(msgs,**options))
+            encoded=tok.apply_chat_template(msgs,**options)
+            ids=encoded['input_ids'] if hasattr(encoded,'keys') else list(encoded)
+            if ids and isinstance(ids[0],list):
+                ids=ids[0]
+            item=dict(row,prompt_ids=list(ids))
         if len(item['prompt_ids'])+(decoding['max_new_tokens'] or 1)>decoding['context_limit']:
             raise ValueError(f"Prompt exceeds context: {row['id']}")
         packed.append(item)

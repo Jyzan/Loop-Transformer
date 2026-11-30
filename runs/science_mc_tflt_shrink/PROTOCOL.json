@@ -25,28 +25,28 @@
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
       "context_limit": 32768,
-      "batch_size": {"cached": 64, "full": 32}
+      "batch_size": {"cached": 128, "full": 64}
     },
     "qwen8b": {
       "staircase3_route": [9, 12, 16],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
       "context_limit": 32768,
-      "batch_size": {"cached": 48, "full": 24}
+      "batch_size": {"cached": 96, "full": 48}
     },
     "llama3b": {
       "staircase3_route": [7, 11, 14],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [12, 13, 14, 15],
       "context_limit": 32768,
-      "batch_size": {"cached": 64, "full": 32}
+      "batch_size": {"cached": 128, "full": 64}
     },
     "qwen17b": {
       "staircase3_route": [7, 10, 13],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [12, 13, 14, 15],
       "context_limit": 32768,
-      "batch_size": {"cached": 96, "full": 48}
+      "batch_size": {"cached": 128, "full": 64}
     }
   }
 }

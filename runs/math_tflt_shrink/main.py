@@ -348,7 +348,7 @@ def submit(argv):
 
     rep_id = schedule(
         'report', 'report', [','.join(args.models), ','.join(args.benchmarks)],
-        code=code, priority=40, after=shard_ids or list(args.after), complete=OUT / 'REPORT_COMPLETE.json',
+        code=code, priority=40, after=shard_ids or list(args.after), complete=OUT / 'COMPLETE.json',
     )
     write(OUT / 'PLAN.json', dict(
         experiment=NAME, code=code, utc=utc(), gpus=gpus,

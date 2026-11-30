@@ -15,25 +15,25 @@
       "staircase3_route": [7, 11, 14],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [12, 13, 14, 15],
-      "max_slots": {"gsm8k": 96, "math500": 64}
+      "max_slots": {"gsm8k": 128, "math500": 128}
     },
     "qwen17b": {
       "staircase3_route": [7, 10, 13],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [12, 13, 14, 15],
-      "max_slots": {"gsm8k": 96, "math500": 64}
+      "max_slots": {"gsm8k": 128, "math500": 128}
     },
     "qwen4b": {
       "staircase3_route": [9, 11, 15],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
-      "max_slots": {"gsm8k": 80, "math500": 48}
+      "max_slots": {"gsm8k": 128, "math500": 96}
     },
     "qwen8b": {
       "staircase3_route": [9, 12, 16],
       "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
       "tflt_window": [15, 16, 17, 18],
-      "max_slots": {"gsm8k": 64, "math500": 40}
+      "max_slots": {"gsm8k": 128, "math500": 80}
     },
     "llama1b": {
       "staircase3_route": [4, 8, 10],
