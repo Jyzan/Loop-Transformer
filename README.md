@@ -88,3 +88,5 @@ python runs/warmup_key_replay_deadline/main.py progress
 LoopBehind 主线的逐题统计、跨基准和消融使用 `python runs/dory_loopbehind_recovery/main.py`。 [恢复实验运行说明](docs/loopbehind-recovery.md)
 
 迁移来源为清华 Dory 实现 `2310f4c`、Warmup 训练实现 `0662be1` 和短版面板 `77827ce`。Dory 保留原始生成和评分口径，分片、断点记录与 GPU 调度在新仓库中执行。
+
+GSM8K ? MATH-500 ? H200 ????? [?????????](runs/math_loop_transfer/README.md)?

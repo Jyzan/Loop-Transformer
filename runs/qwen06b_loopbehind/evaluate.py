@@ -1,5 +1,6 @@
 """Compare generated answers and matched-path latency on Qwen3-0.6B."""
 
+from functools import partial
 import gc
 from pathlib import Path
 from statistics import median
@@ -18,12 +19,15 @@ def pack(row, tokenizer, decoding):
     passages = '\n\n'.join(f'[{i}] {title}\n{text}' for i, (title, text) in enumerate(row['documents'], 1))
     text = ('Answer the question using the passages below. Output only the short answer.\n\n'
             f'{passages}\n\nQuestion: {row["question"].strip()}')
+    if row.get('source') == 'gsm8k':
+        text = ('Solve the following math word problem. Give only the final number, with no units or explanation.\n\n'
+                f'Question: {row["question"].strip()}')
     prompt = tokenizer.apply_chat_template([dict(role='user', content=text)], tokenize=False,
                                            add_generation_prompt=True, enable_thinking=decoding['thinking'])
     ids = tokenizer(prompt + decoding.get('assistant_prefix', ''), add_special_tokens=False)['input_ids']
     if len(ids) + (decoding['max_new_tokens'] or 1) > decoding['context_limit']:
         raise ValueError(f"{row['id']}: prompt plus answer budget exceeds context")
-    return dict(row, prompt_ids=ids)
+    return dict(row, hop=row.get('hop'), prompt_ids=ids)
 
 
 def load(protocol, panel):
@@ -56,8 +60,9 @@ def session(model, protocol, arm, ids):
     reserve = decoding['max_new_tokens']
     if reserve is None:
         reserve = min(decoding['context_limit'] - ids.size(1), 512)
-    return Session(model, arm, protocol['layers'], protocol['step_size'], len(ids),
-                   ids.size(1) + reserve)
+    second_start = protocol.get('second_starts', {}).get(arm)
+    return Session(model, 'k2_kv1' if second_start is not None else arm, protocol['layers'],
+                   protocol['step_size'], len(ids), ids.size(1) + reserve, second_start=second_start)
 
 
 def tv(a, b):
@@ -166,7 +171,7 @@ def calibrate(protocol, panel, out):
 
 
 @torch.inference_mode()
-def generate(model, tok, items, protocol, arm):
+def generate(model, tok, items, protocol, arm, *, scorer=None):
     ids, valid = padded(items, tok, model.device)
     stops = model.generation_config.eos_token_id
     stops = [stops] if isinstance(stops, int) else stops or [tok.eos_token_id]
@@ -189,12 +194,13 @@ def generate(model, tok, items, protocol, arm):
     for row, tokens in zip(items, torch.stack(outputs, 1).tolist(), strict=True):
         stop = next((i for i, token in enumerate(tokens) if token in stops), len(tokens))
         answer = tok.decode(tokens[:stop], skip_special_tokens=True).strip()
+        metrics = (scorer(answer, row) if scorer is not None else score(answer, [row['answer'], *row.get('aliases', [])]))
         result.append(dict(id=row['id'], hop=row['hop'], output=answer, generated_tokens=min(len(tokens), stop+1),
-                           truncated=stop == len(tokens), **score(answer, [row['answer'], *row.get('aliases', [])])))
+                           truncated=stop == len(tokens), **metrics))
     return result
 
 
-def shard(protocol, panel, out, arm, rank, batch_size):
+def shard(protocol, panel, out, arm, rank, batch_size, *, scorer=None):
     subset = panel[rank::protocol['shards']]
     model, tok, packed = load(protocol, subset)
     out.mkdir(parents=True, exist_ok=True)
@@ -204,11 +210,11 @@ def shard(protocol, panel, out, arm, rank, batch_size):
     if len(seen) != len(done) or not seen <= {row['id'] for row in subset}:
         raise ValueError(f'Mismatched saved predictions in {path}')
     left = sorted((row for row in packed if row['id'] not in seen), key=lambda row: len(row['prompt_ids']))
-    generate_batch = generate
+    generate_batch = partial(generate, scorer=scorer)
     if protocol['decoding']['thinking']:
-        from runs.qwen17b_loopbehind_thinking.generation import generate_with_fallback
+        from runs.qwen17b_kv1_transfer_thinking.generation import generate_with_fallback
 
-        generate_batch = generate_with_fallback
+        generate_batch = partial(generate_with_fallback, scorer=scorer)
     start = time.perf_counter()
     for offset in range(0, len(left), batch_size):
         done.extend(generate_batch(model, tok, left[offset:offset+batch_size], protocol, arm))

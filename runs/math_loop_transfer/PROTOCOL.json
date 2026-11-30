@@ -1,0 +1,424 @@
+{
+  "source_engine_commit": "a5dac13d544e943d020b923bcf9884c9881f6079",
+  "models": {
+    "qwen06b": {
+      "model": {
+        "repo": "Qwen/Qwen3-0.6B",
+        "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+        "path": "models/Qwen3-0.6B",
+        "family": "qwen3",
+        "depth": 28,
+        "layers": {
+          "prelude": [
+            0,
+            7
+          ],
+          "block": [
+            7,
+            21
+          ],
+          "coda": [
+            21,
+            28
+          ]
+        },
+        "candidates": [
+          9,
+          10,
+          11
+        ],
+        "model_revision_verified": null
+      },
+      "layers": {
+        "prelude": [
+          0,
+          7
+        ],
+        "block": [
+          7,
+          21
+        ],
+        "coda": [
+          21,
+          28
+        ]
+      },
+      "decoding": {
+        "context_limit": 32768,
+        "max_new_tokens": null,
+        "thinking": true,
+        "assistant_prefix": "",
+        "method": "sample",
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        }
+      },
+      "second_starts": {
+        "full": 7,
+        "shrunk": 11
+      },
+      "fixed_template_date": null,
+      "weights": {
+        "model.safetensors": 1503300328
+      }
+    },
+    "qwen17b": {
+      "model": {
+        "repo": "Qwen/Qwen3-1.7B",
+        "revision": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+        "path": "models/Qwen3-1.7B",
+        "family": "qwen3"
+      },
+      "layers": {
+        "prelude": [
+          0,
+          7
+        ],
+        "block": [
+          7,
+          21
+        ],
+        "coda": [
+          21,
+          28
+        ]
+      },
+      "decoding": {
+        "context_limit": 32768,
+        "max_new_tokens": null,
+        "thinking": true,
+        "assistant_prefix": "",
+        "method": "sample",
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        }
+      },
+      "second_starts": {
+        "full": 7,
+        "shrunk": 10
+      },
+      "fixed_template_date": null,
+      "weights": {
+        "model-00001-of-00002.safetensors": 3441185608,
+        "model-00002-of-00002.safetensors": 622329984
+      }
+    },
+    "qwen4b": {
+      "model": {
+        "repo": "Qwen/Qwen3-4B",
+        "path": "models/Qwen3-4B",
+        "family": "qwen3",
+        "depth": 36,
+        "model_revision": null,
+        "layers": {
+          "prelude": [
+            0,
+            9
+          ],
+          "block": [
+            9,
+            27
+          ],
+          "coda": [
+            27,
+            36
+          ]
+        },
+        "candidates": [
+          11,
+          12,
+          13
+        ],
+        "revision": "1cfa9a7208912126459214e8b04321603b3df60c"
+      },
+      "layers": {
+        "prelude": [
+          0,
+          9
+        ],
+        "block": [
+          9,
+          27
+        ],
+        "coda": [
+          27,
+          36
+        ]
+      },
+      "decoding": {
+        "context_limit": 32768,
+        "max_new_tokens": null,
+        "thinking": true,
+        "assistant_prefix": "",
+        "method": "sample",
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        }
+      },
+      "second_starts": {
+        "full": 9,
+        "shrunk": 11
+      },
+      "fixed_template_date": null,
+      "weights": {
+        "model-00001-of-00003.safetensors": 3957900840,
+        "model-00002-of-00003.safetensors": 3987450520,
+        "model-00003-of-00003.safetensors": 99630640
+      }
+    },
+    "qwen8b": {
+      "model": {
+        "repo": "Qwen/Qwen3-8B",
+        "revision": "b968826d9c46dd6066d109eabc6255188de91218",
+        "path": "models/Qwen3-8B",
+        "family": "qwen3",
+        "depth": 36,
+        "layers": {
+          "prelude": [
+            0,
+            9
+          ],
+          "block": [
+            9,
+            27
+          ],
+          "coda": [
+            27,
+            36
+          ]
+        },
+        "candidates": [
+          11,
+          12,
+          13
+        ]
+      },
+      "layers": {
+        "prelude": [
+          0,
+          9
+        ],
+        "block": [
+          9,
+          27
+        ],
+        "coda": [
+          27,
+          36
+        ]
+      },
+      "decoding": {
+        "context_limit": 32768,
+        "max_new_tokens": null,
+        "thinking": true,
+        "assistant_prefix": "",
+        "method": "sample",
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        }
+      },
+      "second_starts": {
+        "full": 9,
+        "shrunk": 12
+      },
+      "fixed_template_date": null,
+      "weights": {
+        "model-00001-of-00005.safetensors": 3996250744,
+        "model-00002-of-00005.safetensors": 3993160032,
+        "model-00005-of-00005.safetensors": 1244659840,
+        "model-00004-of-00005.safetensors": 3187841392,
+        "model-00003-of-00005.safetensors": 3959604768
+      }
+    },
+    "llama1b": {
+      "model": {
+        "repo": "meta-llama/Llama-3.2-1B-Instruct",
+        "distribution": "LLM-Research/Llama-3.2-1B-Instruct",
+        "model_revision": "f8e6bf8fec8194d75228ef38e85fda45c6046fbd",
+        "path": "models/Llama-3.2-1B-Instruct",
+        "family": "llama",
+        "depth": 16,
+        "layers": {
+          "prelude": [
+            0,
+            4
+          ],
+          "block": [
+            4,
+            12
+          ],
+          "coda": [
+            12,
+            16
+          ]
+        },
+        "candidates": [
+          6,
+          7,
+          8
+        ],
+        "revision": "f8e6bf8fec8194d75228ef38e85fda45c6046fbd",
+        "platform": "modelscope"
+      },
+      "layers": {
+        "prelude": [
+          0,
+          4
+        ],
+        "block": [
+          4,
+          12
+        ],
+        "coda": [
+          12,
+          16
+        ]
+      },
+      "decoding": {
+        "thinking": false,
+        "assistant_prefix": "",
+        "context_limit": 131072,
+        "max_new_tokens": 256,
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "top_k": 50,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        },
+        "eos_token_ids": [
+          128001,
+          128008,
+          128009
+        ],
+        "method": "sample"
+      },
+      "second_starts": {
+        "full": 4,
+        "shrunk": 8
+      },
+      "fixed_template_date": "30 Nov 2026",
+      "weights": {
+        "model.safetensors": 2471645608
+      }
+    },
+    "llama3b": {
+      "model": {
+        "repo": "meta-llama/Llama-3.2-3B-Instruct",
+        "distribution": "unsloth/Llama-3.2-3B-Instruct",
+        "model_revision": "006f5dcd1393c3add266de40994ba96225e9689d",
+        "path": "models/Llama-3.2-3B-Instruct",
+        "family": "llama",
+        "depth": 28,
+        "layers": {
+          "prelude": [
+            0,
+            7
+          ],
+          "block": [
+            7,
+            21
+          ],
+          "coda": [
+            21,
+            28
+          ]
+        },
+        "candidates": [
+          9,
+          10,
+          11
+        ],
+        "revision": "006f5dcd1393c3add266de40994ba96225e9689d"
+      },
+      "layers": {
+        "prelude": [
+          0,
+          7
+        ],
+        "block": [
+          7,
+          21
+        ],
+        "coda": [
+          21,
+          28
+        ]
+      },
+      "decoding": {
+        "thinking": false,
+        "assistant_prefix": "",
+        "context_limit": 131072,
+        "max_new_tokens": 256,
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "top_k": 50,
+        "min_p": 0.0,
+        "seed": 20260928,
+        "repetition_guard": {
+          "check_every": 32,
+          "max_period": 256,
+          "min_cycles": 4,
+          "min_repeated_tokens": 64
+        },
+        "eos_token_ids": [
+          128001,
+          128008,
+          128009
+        ],
+        "method": "sample"
+      },
+      "second_starts": {
+        "full": 7,
+        "shrunk": 11
+      },
+      "fixed_template_date": "30 Nov 2026",
+      "weights": {
+        "model-00001-of-00002.safetensors": 4965799096,
+        "model-00002-of-00002.safetensors": 1459729952
+      }
+    }
+  },
+  "cache": "Single-pass prompt prefix except its final token. Recurrent KV1.",
+  "precision": "BF16",
+  "attention": "SDPA",
+  "trainable_parameters": 0,
+  "seed": 20260928,
+  "grading": "ai4s number extraction and Math-Verify 0.8.0"
+}

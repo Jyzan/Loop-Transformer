@@ -1,0 +1,20 @@
+{
+  "gsm8k": {
+    "repo": "openai/gsm8k",
+    "revision": "3101c7d5072418e28b9008a6636bde82a006892c",
+    "split": "test",
+    "rows": 512,
+    "eligible": 1319,
+    "seed": 20260928,
+    "sha256": "96e1532927a1a9f3d0f080cd4a74fe892fcb80ddad98c75349f93ca79350875a",
+    "source_url": "https://raw.githubusercontent.com/openai/grade-school-math/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/data/test.jsonl"
+  },
+  "math500": {
+    "repo": "HuggingFaceH4/MATH-500",
+    "revision": "6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be",
+    "split": "test",
+    "rows": 500,
+    "sha256": "35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132",
+    "source_url": "https://huggingface.co/datasets/HuggingFaceH4/MATH-500/resolve/6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be/test.jsonl"
+  }
+}

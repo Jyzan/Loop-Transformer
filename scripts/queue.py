@@ -282,6 +282,7 @@ def dispatch(jobs, workers, holds=None):
     pool_file = STATE / 'gpu_indices.json'
     pool = read(pool_file) if pool_file.exists() else None
     released = set()
+    snapshot = None
     for job in pending(jobs):
         if job.get('retry_at',0)>time.time():
             continue
@@ -291,16 +292,20 @@ def dispatch(jobs, workers, holds=None):
             continue
         if any(s != 'complete' for s in dependencies):
             continue
-        # Re-query for each launch, since another account can start work between jobs.
         try:
-            devices = gpu_snapshot() if job['spec']['gpu_count'] else []
-            if pool is not None:
-                devices = [gpu for gpu in devices if gpu['index'] in pool]
-            alloc = allocate(job, holds.reclaimable(devices) if holds else devices, held)
+            devices = []
+            if job['spec']['gpu_count']:
+                if snapshot is None:
+                    snapshot = gpu_snapshot()
+                    if pool is not None:
+                        snapshot = [gpu for gpu in snapshot if gpu['index'] in pool]
+                devices = holds.reclaimable(snapshot) if holds else snapshot
+            alloc = allocate(job, devices, held)
             if alloc and holds:
                 selected = [gpu['index'] for gpu in alloc[0]]
                 if holds.release(selected):
                     released.update(selected)
+                    snapshot = None
                     devices = [gpu for gpu in gpu_snapshot() if gpu['index'] in selected]
                     alloc = allocate(job, devices, held)
         except (subprocess.SubprocessError, OSError, ET.ParseError, ValueError) as exc:
@@ -327,6 +332,9 @@ def dispatch(jobs, workers, holds=None):
             workers.append(worker)
             job['runner'] = process(worker.pid)
             held.update(chosen)
+            if chosen:
+                # Recheck availability before assigning another GPU.
+                snapshot = None
             print(f"{job['id']} {job['spec']['name']} GPUs {chosen} batch {batch}",flush=True)
         except OSError as error:
             with log.open('a',encoding='utf-8') as stream:

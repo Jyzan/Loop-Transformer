@@ -33,11 +33,15 @@ class Slot:
 
 
 class Session:
-    def __init__(self, model, arm, layout, step, batch, capacity):
+    def __init__(self, model, arm, layout, step, batch, capacity, *, second_start=None):
         self.model = model
         self.core = model.model
         self.arm = arm
         self.layout = layout
+        lo, hi = layout['block']
+        self.second_start = lo if second_start is None else second_start
+        if not lo <= self.second_start < hi or (self.second_start != lo and arm != 'k2_kv1'):
+            raise ValueError('A shortened second round requires the KV1 history policy')
         self.step = step
         self.capacity = capacity
         self.valid = torch.zeros((batch, capacity), dtype=torch.bool, device=model.device)
@@ -62,8 +66,8 @@ class Session:
         self.valid = torch.nn.functional.pad(self.valid, (0, capacity - self.capacity))
         self.capacity = capacity
 
-    def block(self, hidden, name, start, visit='shared', *, restore_current=False):
-        lo, hi = self.layout[name]
+    def block(self, hidden, name, start, visit='shared', *, restore_current=False, layers=None):
+        lo, hi = self.layout[name] if layers is None else layers
         end = start + hidden.size(1)
         frame = attention_frame(self.core, hidden, self.valid[:, :end], start)
         for layer in range(lo, hi):
@@ -116,11 +120,15 @@ class Session:
                 coda = self.block(torch.cat((background, first), dim=1), 'coda', start-1)[:, -1:]
             self.pending = damped(anchor, first, self.step)
         else:
-            first = self.block(anchor, 'block', start)
+            lo, hi = self.layout['block']
+            if self.second_start != lo:
+                anchor = self.block(anchor, 'block', start, layers=(lo, self.second_start))
+            recurrent = (self.second_start, hi)
+            first = self.block(anchor, 'block', start, layers=recurrent)
             if self.arm.startswith('k2') or (self.arm == 'lb_refresh' and start == self.prompt_tail):
                 midpoint = damped(anchor, first, self.step)
                 second = self.block(midpoint, 'block', start, self.second,
-                                    restore_current=self.arm == 'k2_kv1')
+                                    restore_current=self.arm == 'k2_kv1', layers=recurrent)
                 first = damped(midpoint, second, self.step)
             elif self.arm == 'lb_refresh':
                 self.pending = damped(anchor, first, self.step)
