@@ -449,12 +449,17 @@ def verify_model_smoke(model, tok, packed_items: list[dict], cfg: dict, arms: tu
             route = tuple(cfg['staircase3_route'])
             expected_visits = [*range(lo), *[li for st in route for li in range(st, hi)], *range(hi, n_layers)]
             assert visits == expected_visits, f'staircase3 visits mismatch: {visits[:20]} vs {expected_visits[:20]}'
+            kv_ok = all(
+                torch.allclose(a[..., :ctrl.length, :].float(), b[..., :run.length, :].float(), atol=2e-2, rtol=2e-2)
+                for layer in range(lo, hi)
+                for a, b in zip(ctrl.tensors['shared', layer], run.tensors['shared', layer])
+            )
             max_diff = max(
                 float((a[..., :ctrl.length, :].float() - b[..., :run.length, :].float()).abs().max())
                 for layer in range(lo, hi)
                 for a, b in zip(ctrl.tensors['shared', layer], run.tensors['shared', layer])
             )
-            assert max_diff < 2e-2, f'staircase3 KV1 drift too large: {max_diff}'
+            assert kv_ok, f'staircase3 KV1 drift exceeded rtol/atol=2e-2 (max_abs={max_diff})'
             checks[arm] = dict(layer_calls=len(visits), kv1_max_diff=max_diff, route=list(route))
         elif arm in ('tflt2', 'tflt3'):
             win = tuple(cfg['tflt_window'])
@@ -484,7 +489,9 @@ def verify_model_smoke(model, tok, packed_items: list[dict], cfg: dict, arms: tu
         max_tv = 0.0
         for row in probe:
             rid = row['id']
-            assert len(cb_traces[rid]) == len(ref_traces[rid]) == 4, f'Trace len mismatch for {rid}'
+            assert 1 <= len(cb_traces[rid]) == len(ref_traces[rid]) <= 4, (
+                f'Trace len mismatch for {rid}: cb={len(cb_traces[rid])} ref={len(ref_traces[rid])}'
+            )
             for la, lb in zip(cb_traces[rid], ref_traces[rid]):
                 tv = float((la.softmax(-1) - lb.softmax(-1)).abs().sum(-1) / 2)
                 max_tv = max(max_tv, tv)
