@@ -61,7 +61,10 @@ def generate(model,tok,items,protocol,arm,*,scorer=None,smoke_cap=None):
     if horizon<=0 or min(limits)<=0:
         raise ValueError('Every prompt must leave room for a completion')
     stops=model.generation_config.eos_token_id
-    stops=[stops] if isinstance(stops,int) else stops or [tok.eos_token_id]
+    stops=[stops] if isinstance(stops,int) else list(stops or [tok.eos_token_id])
+    for extra in (cfg.get('eos_token_ids') or ()):
+        if extra not in stops:
+            stops.append(int(extra))
     end=torch.tensor(stops,device=model.device)
     opening=tok.convert_tokens_to_ids('<think>')
     closing=tok.convert_tokens_to_ids('</think>')

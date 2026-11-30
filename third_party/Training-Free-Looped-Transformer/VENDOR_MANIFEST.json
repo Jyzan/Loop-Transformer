@@ -1,0 +1,32 @@
+{
+  "commit_date": "2026-05-25T04:23:12+00:00",
+  "commit_subject": "Add paper link to README",
+  "files": {
+    "README.md": {
+      "sha256": "5be05d4e11ed4ed8a7762bd79e73b6788965303649c01343f4f183d66f60eb95",
+      "size": 9343
+    },
+    "loop_qwen3.py": {
+      "sha256": "47b648fde769d983a74311178b87f07da0f81c1b26f7bdbe95359f53cc9cc7d7",
+      "size": 45893
+    },
+    "reproduce.py": {
+      "sha256": "a88bdab9b4fd26ad6ae93f2dfaa6e78e2e09dc52cdb049dfd593064500bba589",
+      "size": 5434
+    },
+    "run_eval.py": {
+      "sha256": "e7978ce4721c4bae5feb9183efcfb0781f6d850b0ed155a10fcae3fea3e4c0e4",
+      "size": 7321
+    }
+  },
+  "frozen_at": "2026-09-19T02:50:47Z",
+  "official_repo_commit": "2b20a873f05b3db6ba1d306ba6fe22ce8f34baf0",
+  "paper": "https://arxiv.org/pdf/2605.23872",
+  "purpose": "frozen official implementation for the R0 official-reproduction cell; not to be edited -- any local change invalidates the digest record",
+  "repo_remote_at_fetch": "https://github.com/L-z-Chen/Training-Free-Looped-Transformer",
+  "repo_url": "https://github.com/L-z-Chen/Training-Free-Looped-Transformer",
+  "source_clone": "/tmp/Training-Free-Looped-Transformer",
+  "source_clone_clean": true,
+  "vendor": "Training-Free-Looped-Transformer",
+  "vendored_dir": "/cephfs/tianhaolin/jyz/vendor/Training-Free-Looped-Transformer"
+}

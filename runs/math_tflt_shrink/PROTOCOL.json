@@ -1,0 +1,51 @@
+{
+  "base_protocol": "runs/math_loop_transfer/PROTOCOL.json",
+  "reuse_root": "artifacts/math_loop_transfer",
+  "data_dir": "datasets/math_loop_transfer",
+  "benchmarks": ["gsm8k", "math500"],
+  "all_arms": ["k1", "full", "shrunk", "staircase3", "tflt2", "tflt3"],
+  "reusable_arms": ["k1", "full", "shrunk"],
+  "shards": 4,
+  "tflt_beta": 0.5,
+  "tflt_vendor_commit": "2b20a873f05b3db6ba1d306ba6fe22ce8f34baf0",
+  "bootstrap_draws": 5000,
+  "bootstrap_seed": 20260928,
+  "model_overrides": {
+    "qwen06b": {
+      "staircase3_route": [7, 11, 14],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "max_slots": {"gsm8k": 96, "math500": 64}
+    },
+    "qwen17b": {
+      "staircase3_route": [7, 10, 13],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "max_slots": {"gsm8k": 96, "math500": 64}
+    },
+    "qwen4b": {
+      "staircase3_route": [9, 11, 15],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "max_slots": {"gsm8k": 80, "math500": 48}
+    },
+    "qwen8b": {
+      "staircase3_route": [9, 12, 16],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "max_slots": {"gsm8k": 64, "math500": 40}
+    },
+    "llama1b": {
+      "staircase3_route": [4, 8, 10],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [6, 7, 8, 9],
+      "max_slots": {"gsm8k": 128, "math500": 128}
+    },
+    "llama3b": {
+      "staircase3_route": [7, 11, 14],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "max_slots": {"gsm8k": 128, "math500": 128}
+    }
+  }
+}
