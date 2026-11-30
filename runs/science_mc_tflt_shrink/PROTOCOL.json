@@ -1,0 +1,52 @@
+{
+  "name": "science_mc_tflt_shrink",
+  "description": "Compare K1, Shrink K2, strongest Staircase K3 (1/3), native_full, and official author TFLT K2/K3 across 4 lm-eval science MC benchmarks on Qwen3-4B, Qwen3-8B, and Llama-3.2-3B-Instruct.",
+  "base_protocol": "runs/math_loop_transfer/PROTOCOL.json",
+  "data_dir": "datasets/science_mc_tflt_shrink",
+  "default_models": ["qwen4b", "qwen8b", "llama3b"],
+  "benchmarks": {
+    "gpqa_main": {"file": "gpqa_main.jsonl.gz", "rows": 448, "shots": 0, "primary": "acc"},
+    "openbookqa": {"file": "openbookqa.jsonl.gz", "rows": 500, "shots": 0, "primary": "acc_norm"},
+    "sciq": {"file": "sciq.jsonl.gz", "rows": 1000, "shots": 0, "primary": "acc"},
+    "arc_challenge": {"file": "arc_challenge.jsonl.gz", "rows": 1172, "shots": 25, "primary": "acc_norm"}
+  },
+  "arms": ["k1", "shrunk", "staircase3", "native_full", "tflt2", "tflt3"],
+  "cached_arms": ["k1", "shrunk", "staircase3"],
+  "full_forward_arms": ["native_full", "tflt2", "tflt3"],
+  "tflt_beta": 0.5,
+  "tflt_vendor_commit": "2b20a8733088c510a214697f43a5177a9604d168",
+  "harness_version": "0.4.11",
+  "fewshot_seed": 1234,
+  "bootstrap_draws": 5000,
+  "bootstrap_seed": 20260928,
+  "model_overrides": {
+    "qwen4b": {
+      "staircase3_route": [9, 11, 15],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "context_limit": 32768,
+      "batch_size": {"cached": 64, "full": 32}
+    },
+    "qwen8b": {
+      "staircase3_route": [9, 12, 16],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "context_limit": 32768,
+      "batch_size": {"cached": 48, "full": 24}
+    },
+    "llama3b": {
+      "staircase3_route": [7, 11, 14],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "context_limit": 32768,
+      "batch_size": {"cached": 64, "full": 32}
+    },
+    "qwen17b": {
+      "staircase3_route": [7, 10, 13],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "context_limit": 32768,
+      "batch_size": {"cached": 96, "full": 48}
+    }
+  }
+}

@@ -8,6 +8,8 @@ Dory 用清华同版本的公开文件。BBEH 只评 `mini=1` 的 460 题，IMO-
 | `imo_answerbench/` | [OpenEvals/IMO-AnswerBench 固定版本](https://huggingface.co/datasets/OpenEvals/IMO-AnswerBench/tree/c5ca5519eff2921c18f365385f858715f92d0ff0)，CC BY 4.0。 |
 | `omni_math/` | [KbsdJames/Omni-MATH 固定版本](https://huggingface.co/datasets/KbsdJames/Omni-MATH/tree/40ba231d8f16e29ecd40e6407e2c8640145a8f62)，Apache-2.0。 |
 | `ouro_boundary_attnres/` | 清华同版本冻结数学划分：GSM8K（train/test，MIT）、SVAMP（test，MIT）、Hendrycks MATH（train/dev，MIT）与 MATH-500（test，MIT）。 |
+| `qa_tflt_shrink/` | 清华同版本 512 题冻结多跳 QA 面板：HotpotQA-512（CC BY-SA 4.0）、2WikiMultiHopQA-512（Apache-2.0）、MuSiQue-Ans 3-hop `local_test_3hop` 512 题（CC BY 4.0）。 |
+| `science_mc_tflt_shrink/` | 基于清华同版本 `lm-eval 0.4.11` 导出的 tokenizer 无关原始 `(context, continuation)` 科学选择题面板：GPQA-Main 448 题（0-shot）、OpenBookQA 500 题（0-shot）、SciQ 1000 题（0-shot）、ARC-Challenge 1172 题（25-shot）。 |
 
 Warmup 压缩包保留了清华完整面板的原始问题 ID、数据来源、划分和审计记录。运行 `prepare` 解包。短版从完整面板按固定 seed 和家族抽取。合成机制面板由原实验生成器产生。
 

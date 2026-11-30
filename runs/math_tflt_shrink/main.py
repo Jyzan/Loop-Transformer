@@ -249,7 +249,9 @@ def collect_and_report(models_csv: str, benchmarks_csv: str):
         protocol=PROTOCOL, results=summary,
     )
     write(out_root / 'RESULTS.json', res)
-    write(out_root / 'COMPLETE.json', dict(status='COMPLETE', utc=now_utc, code=res['code'], results_file='RESULTS.json'))
+    comp = dict(status='COMPLETE', utc=now_utc, code=res['code'], results_file='RESULTS.json')
+    write(out_root / 'COMPLETE.json', comp)
+    write(out_root / 'REPORT_COMPLETE.json', comp)
 
     when = datetime.fromisoformat(now_utc).astimezone(BEIJING)
     parts = [

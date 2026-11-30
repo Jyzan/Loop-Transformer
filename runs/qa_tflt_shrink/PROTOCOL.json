@@ -1,0 +1,34 @@
+{
+  "name": "qa_tflt_shrink",
+  "description": "Compare k1, Shrink K2, strongest Staircase K3 (1/3), and official author TFLT K2/K3 on 512-question HotpotQA, 2WikiMultiHopQA, and MuSiQue-3hop panels.",
+  "base_protocol": "runs/math_loop_transfer/PROTOCOL.json",
+  "data_dir": "datasets/qa_tflt_shrink",
+  "default_models": ["qwen4b", "qwen8b"],
+  "benchmarks": ["hotpotqa", "2wiki", "musique"],
+  "arms": ["k1", "shrunk", "staircase3", "tflt2", "tflt3"],
+  "shards": 4,
+  "tflt_beta": 0.5,
+  "tflt_vendor_commit": "2b20a8733088c510a214697f43a5177a9604d168",
+  "bootstrap_draws": 5000,
+  "bootstrap_seed": 20260928,
+  "model_overrides": {
+    "qwen4b": {
+      "staircase3_route": [9, 11, 15],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "max_slots": {"hotpotqa": 64, "2wiki": 64, "musique": 48}
+    },
+    "qwen8b": {
+      "staircase3_route": [9, 12, 16],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [15, 16, 17, 18],
+      "max_slots": {"hotpotqa": 48, "2wiki": 48, "musique": 32}
+    },
+    "qwen17b": {
+      "staircase3_route": [7, 10, 13],
+      "staircase3_steps": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+      "tflt_window": [12, 13, 14, 15],
+      "max_slots": {"hotpotqa": 96, "2wiki": 96, "musique": 64}
+    }
+  }
+}
