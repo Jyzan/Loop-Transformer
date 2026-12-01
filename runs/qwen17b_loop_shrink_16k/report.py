@@ -6,6 +6,7 @@ import math
 from statistics import mean
 import subprocess
 import sys
+import time
 
 import numpy as np
 
@@ -174,8 +175,34 @@ def reconcile_official():
     print(json.dumps(report,indent=2),flush=True)
 
 
+def await_preflight():
+    expected = {f"{HERE.name}.inference-profile.{arm}" for arm in P["arms"]}
+    expected.update(f"{HERE.name}.calibrate.{arm}.mb{micro}" for micro in (1,2)
+                    for arm in ("G0","G1","G3a","G3b"))
+    while True:
+        queue = json.loads(subprocess.check_output([sys.executable,str(ROOT/"scripts/queue.py"),"list"],cwd=ROOT))
+        jobs = {j["spec"]["name"]:j for j in sorted(queue["jobs"],key=lambda j:j["submitted"])
+                if j["spec"]["name"] in expected}
+        if set(jobs) != expected:
+            raise ValueError(f"Missing submitted calibration jobs: {sorted(expected-jobs.keys())}")
+        for name, job in jobs.items():
+            if job["state"] == "failed":
+                reason = job["attempts"][-1]["reason"] if job["attempts"] else job.get("reason")
+                if ".calibrate." in name and str(reason).startswith("oom"):
+                    continue
+                failure = dict(status="FAILED", stage=name, job=job["id"], reason=reason,
+                               log=job["attempts"][-1].get("log") if job["attempts"] else None)
+                write_json(OUT/"smoke/PREFLIGHT_FAILURE.json",failure)
+                raise RuntimeError(failure)
+        if all(j["state"] in ("complete","failed") for j in jobs.values()):
+            preflight()
+            return
+        time.sleep(30)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["budget","preflight","reconcile-official"])
+    cli.add_argument("action", choices=["budget","preflight","await-preflight","reconcile-official"])
     args = cli.parse_args()
-    {"budget":token_budget,"preflight":preflight,"reconcile-official":reconcile_official}[args.action]()
+    {"budget":token_budget,"preflight":preflight,"await-preflight":await_preflight,
+     "reconcile-official":reconcile_official}[args.action]()
