@@ -43,6 +43,32 @@ def evaluation_batches(profile, context):
              "samples_per_second": t["generated_tokens_per_wall_second"] / t["decode_steps"]} for t in trials]
 
 
+def training_dependencies(root, approval, *, allow_queue):
+    relative = OUT/"eval/G2_official/G2_RECONCILIATION.json"
+    receipt = root/relative
+    dependencies = []
+    if allow_queue and approval.get("start_after_g2_completion") is True:
+        queue = json.loads(subprocess.check_output([sys.executable, str(root/"scripts/queue.py"), "list"], cwd=root))
+        job = next((j for j in queue["jobs"] if j["id"] == approval.get("reconciliation_job")), None)
+        if (not job or job["spec"]["name"] != HERE.name+".reconcile.G2_official"
+                or job["spec"]["complete"] != relative.as_posix()
+                or job["state"] not in ("queued", "running", "tracked", "complete")):
+            raise ValueError("The approved G2 reconciliation job is missing, mismatched or failed")
+        dependencies = [job["id"]]
+        if job["state"] != "complete" and not receipt.is_file():
+            return dependencies
+    if not receipt.is_file():
+        raise ValueError("Missing completed G2 reconciliation or its authorized queue dependency")
+    result = json.loads(receipt.read_text())
+    protocol = json.loads((HERE/"protocol.json").read_text())
+    if (result.get("status") != "COMPLETE" or result.get("arm") != "G2_official"
+            or result.get("checkpoint") != protocol["arms"]["G2_official"]["revision"]
+            or result.get("scorer_revision") != protocol["evaluation"]["upstream_revision"]
+            or set(result.get("benchmarks", {})) != set(protocol["evaluation"]["samples"])):
+        raise ValueError("Incomplete or mismatched official seven-benchmark reconciliation")
+    return dependencies
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -140,10 +166,15 @@ def main():
         code_export("G2_official",[jobs["humaneval_plus"],jobs["mbpp_plus"]])
     elif args.command in ("submit-workers","submit"):
         release = ROOT/OUT/"TRAINING_RELEASE.json"
-        if not release.exists() or json.loads(release.read_text()).get("status") != "APPROVED":
-            parser.error("Formal training requires user review of the preflight and measured seven-task G2 results")
+        approval = json.loads(release.read_text()) if release.exists() else {}
+        if approval.get("status") != "APPROVED":
+            parser.error("Formal training requires recorded user authorization")
+        try:
+            after_g2 = training_dependencies(ROOT, approval, allow_queue=True)
+        except ValueError as exc:
+            parser.error(str(exc))
         receipts = {}
-        for rel in ("smoke/SMOKE.json","calibration/PROFILE.json","eval/G2_official/G2_RECONCILIATION.json"):
+        for rel in ("smoke/SMOKE.json","calibration/PROFILE.json"):
             receipts[rel] = json.loads((ROOT/OUT/rel).read_text())
             if receipts[rel]["status"] != "COMPLETE":
                 parser.error("Incomplete preflight or reconciliation: " + rel)
@@ -155,7 +186,7 @@ def main():
             micro = receipts["calibration/PROFILE.json"]["training"][arm]["selected_microbatch"]
             workers[arm] = submit("train."+arm,["-m","torch.distributed.run","--standalone",
                   "--nproc-per-node=2","--module","runs."+HERE.name+".train","train","--arm",arm,"--micro", micro],
-                  f"runs/{arm}/TRAIN_COMPLETE.json",args.gpus,2)
+                  f"runs/{arm}/TRAIN_COMPLETE.json",args.gpus,2,after=after_g2)
         if args.command == "submit":
             for arm, worker in workers.items():
                 jobs = {}

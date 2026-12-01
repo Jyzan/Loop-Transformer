@@ -238,6 +238,12 @@ if __name__ == "__main__":
     args=parser.parse_args()
     if args.action == "train":
         gate = OUT/"TRAINING_RELEASE.json"
-        if not gate.exists() or json.loads(gate.read_text())["status"] != "APPROVED":
-            parser.error("Formal training awaits user review of G2, SMOKE and PROFILE")
+        approval = json.loads(gate.read_text()) if gate.exists() else {}
+        if approval.get("status") != "APPROVED":
+            parser.error("Formal training requires recorded user authorization")
+        from .main import training_dependencies
+        try:
+            training_dependencies(ROOT, approval, allow_queue=False)
+        except ValueError as exc:
+            parser.error(str(exc))
     run(args)

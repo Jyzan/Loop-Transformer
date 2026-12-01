@@ -270,7 +270,7 @@
       "model_card_macro": 54.8,
       "paper_macro": 55.8
     },
-    "formal_training_release": "user review after actual G2 reconciliation and all H200 preflight receipts"
+    "formal_training_release": "user authorized automatic start after successful official seven-benchmark reconciliation and completed H200 preflight and calibration"
   },
   "provenance": {
     "paper": "https://arxiv.org/html/2611.31094v1",

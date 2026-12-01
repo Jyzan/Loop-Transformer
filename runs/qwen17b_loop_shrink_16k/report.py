@@ -228,7 +228,7 @@ def reconcile_official():
                       stratify="benchmark", method="percentile", target="question composition",
                       reference_comparison="published aggregates only; paired reference uncertainty unavailable"),
                   truncated_fraction=truncated/total,nominal_generation_cap=entry["requested_max_new_tokens"],
-                  effective_generation_cap="32768 - prompt tokens",training_release="requires user review")
+                  effective_generation_cap="32768 - prompt tokens",training_release=entry["formal_training_release"])
     write_json(base/"G2_RECONCILIATION.json",report)
     print(json.dumps(report,indent=2),flush=True)
 
