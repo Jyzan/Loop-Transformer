@@ -34,15 +34,16 @@ def save(path, obj):
     tmp.replace(path)
 
 
-def length_diagnostics(prompt_length, ids):
-    cap = min(E["requested_max_new_tokens"], E["checkpoint_context_limit"] - prompt_length)
+def length_diagnostics(prompt_length, ids, requested=None):
+    requested = E["requested_max_new_tokens"] if requested is None else requested
+    cap = min(requested, E["checkpoint_context_limit"] - prompt_length)
     if not ids or len(ids) > cap:
         raise ValueError(f"Invalid completed minisgl response: {len(ids)} tokens for budget {cap}")
     eos = ids[-1] in E["eos_token_ids"]
     # With repeat-check disabled the scheduler finishes only on EOS or exhaustion.
     # Its overlap loop advances device_len before delivering the previous batch's token.
     return dict(prompt_tokens=prompt_length, gen_tokens=len(ids), hit_eos=eos,
-                requested_max_new_tokens=E["requested_max_new_tokens"], effective_max_new_tokens=cap,
+                requested_max_new_tokens=requested, effective_max_new_tokens=cap,
                 hit_effective_cap=len(ids)==cap, hit_32k_trunc=not eos and len(ids)==32768,
                 truncated=not eos, termination_reason="eos" if eos else "length",
                 effective_cap_minus_returned=cap-len(ids))
@@ -143,6 +144,24 @@ def official_smoke():
     save(OUT/"smoke/G2_official/EOS.json", dict(status="COMPLETE", **stats))
 
 
+def official_boundary_smoke():
+    from transformers import AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(MODEL, local_files_only=True)
+    prompt = tokenizer.apply_chat_template([{"role":"user","content":"What is 1+1? Give a short answer."}],
+            tokenize=True,add_generation_prompt=True,enable_thinking=True,return_dict=False)
+    rows = []
+    with serving() as urls:
+        for requested in (2,3,4):
+            body = json.dumps({"input_ids":prompt,"seed":E["seed"],"max_tokens":requested}).encode()
+            request = urllib.request.Request(urls[0]+"/generate_ids",body,{"Content-Type":"application/json"})
+            with urllib.request.urlopen(request) as response:
+                ids = json.load(response)["token_ids"]
+            rows.append(length_diagnostics(len(prompt), ids, requested))
+    if not any(r["truncated"] for r in rows):
+        raise RuntimeError("The diagnostic prompt did not exercise a length stop")
+    save(OUT/"smoke/G2_official/LENGTH_STOP.json",dict(status="COMPLETE",trials=rows))
+
+
 def generate(benchmark, arm="G2_official"):
     import yaml
     sys.path.insert(0, str(UP))
@@ -216,12 +235,14 @@ def generate(benchmark, arm="G2_official"):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["official-smoke","generate"])
+    cli.add_argument("action", choices=["official-smoke","official-boundary-smoke","generate"])
     cli.add_argument("--benchmark", choices=E["samples"])
     cli.add_argument("--arm", choices=P["arms"], default="G2_official")
     args = cli.parse_args()
     if args.action == "official-smoke":
         official_smoke()
+    elif args.action == "official-boundary-smoke":
+        official_boundary_smoke()
     elif args.benchmark:
         generate(args.benchmark,args.arm)
     else:

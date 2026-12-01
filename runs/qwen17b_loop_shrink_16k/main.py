@@ -38,7 +38,7 @@ def main():
     prepare.add_argument("--workers", type=int, required=True)
     smoke = commands.add_parser("submit-smoke")
     smoke.add_argument("--gpus", type=int, nargs="+", required=True)
-    for name in ("submit-calibration", "submit-inference-calibration", "submit-serving-parity", "submit-g2-smoke", "submit-g2",
+    for name in ("submit-calibration", "submit-inference-calibration", "submit-serving-parity", "submit-g2-smoke", "submit-g2-boundary-smoke", "submit-g2",
                  "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("submit-preflight-report")
@@ -60,6 +60,9 @@ def main():
     elif args.command == "submit-g2-smoke":
         submit("official.eos", ["-m", "runs." + HERE.name + ".eval", "official-smoke"],
                "smoke/G2_official/EOS.json", args.gpus, 1)
+    elif args.command == "submit-g2-boundary-smoke":
+        submit("official.length-stop", ["-m","runs."+HERE.name+".eval","official-boundary-smoke"],
+               "smoke/G2_official/LENGTH_STOP.json",args.gpus,1)
     elif args.command == "submit-calibration":
         if len(set(args.gpus)) < 2:
             parser.error("Training calibration needs two distinct GPUs")
