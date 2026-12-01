@@ -155,11 +155,17 @@ def reconcile_official():
             raise ValueError(f"{name} has {len(lengths)} unique responses for {total} expected requests")
         rows = list(lengths.values())
         trunc = sum(row["truncated"] for row in rows)
+        trunc_gaps = {}
+        for row in rows:
+            if row["truncated"]:
+                gap = row["effective_max_new_tokens"] - row["gen_tokens"]
+                trunc_gaps[gap] = trunc_gaps.get(gap,0) + 1
         pct = 100*fraction
         results[name] = dict(problems=problems,samples=entry["samples"][name],requests=total,percent=pct,
                              card_percent=reference["model_card"][i],paper_percent=reference["paper_table_1"][i],
                              delta_card_pp=pct-reference["model_card"][i],delta_paper_pp=pct-reference["paper_table_1"][i],
                              truncated=trunc,truncated_fraction=trunc/total,
+                             length_stops_by_cap_minus_returned=trunc_gaps,
                              hit_eos=sum(r["hit_eos"] for r in rows),
                              mean_output_tokens=mean(r["gen_tokens"] for r in rows),**extra)
     macro = mean(r["percent"] for r in results.values())

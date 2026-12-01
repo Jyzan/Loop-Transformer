@@ -15,6 +15,7 @@ import threading
 import time
 from types import SimpleNamespace
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +32,20 @@ def save(path, obj):
     tmp = path.with_name("." + path.name + ".tmp")
     tmp.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
     tmp.replace(path)
+
+
+def length_diagnostics(prompt_length, ids):
+    cap = min(E["requested_max_new_tokens"], E["checkpoint_context_limit"] - prompt_length)
+    if not ids or len(ids) > cap:
+        raise ValueError(f"Invalid completed minisgl response: {len(ids)} tokens for budget {cap}")
+    eos = ids[-1] in E["eos_token_ids"]
+    # With repeat-check disabled the scheduler finishes only on EOS or exhaustion.
+    # Its overlap loop advances device_len before delivering the previous batch's token.
+    return dict(prompt_tokens=prompt_length, gen_tokens=len(ids), hit_eos=eos,
+                requested_max_new_tokens=E["requested_max_new_tokens"], effective_max_new_tokens=cap,
+                hit_effective_cap=len(ids)==cap, hit_32k_trunc=not eos and len(ids)==32768,
+                truncated=not eos, termination_reason="eos" if eos else "length",
+                effective_cap_minus_returned=cap-len(ids))
 
 
 @contextmanager
@@ -151,23 +166,24 @@ def generate(benchmark, arm="G2_official"):
     lock = threading.Lock()
     # Observe raw responses before the official scorer strips the stop token.
     def observed_open(request, *args, **kwargs):
-        response = urllib.request.urlopen(request, *args, **kwargs)
         if not isinstance(request, urllib.request.Request) or not request.full_url.endswith("/generate_ids"):
-            return response
-        with response:
+            return urllib.request.urlopen(request, *args, **kwargs)
+        try:
+            return generate_response(request, *args, **kwargs)
+        except Exception:
+            # The upstream client returns its borrowed slot only after a successful read.
+            url = urllib.parse.urlsplit(request.full_url)
+            servers.free.put(f"{url.scheme}://{url.netloc}")
+            raise
+
+    def generate_response(request, *args, **kwargs):
+        with urllib.request.urlopen(request, *args, **kwargs) as response:
             raw = response.read()
         sent = json.loads(request.data)
         ids = json.loads(raw)["token_ids"]
         prompt = sent["input_ids"]
-        cap = min(E["requested_max_new_tokens"], E["checkpoint_context_limit"] - len(prompt))
-        hit_eos = bool(ids and ids[-1] in E["eos_token_ids"])
-        if not hit_eos and len(ids) != cap:
-            raise RuntimeError(f"Unexpected stop at {len(ids)} output tokens with budget {cap}")
         row = dict(prompt=hashlib.sha1(json.dumps(prompt).encode()).hexdigest(), seed=sent["seed"],
-                   prompt_tokens=len(prompt), gen_tokens=len(ids), hit_eos=hit_eos,
-                   requested_max_new_tokens=E["requested_max_new_tokens"], effective_max_new_tokens=cap,
-                   hit_effective_cap=len(ids)==cap, hit_32k_trunc=not hit_eos and len(ids)==32768,
-                   truncated=not hit_eos and len(ids)==cap, has_close_think=151668 in ids,
+                   **length_diagnostics(len(prompt), ids), has_close_think=151668 in ids,
                    has_boxed="\\boxed" in servers.tokenizer.decode(ids),
                    tail_1024_ends_in_repeat=ends_in_repeat(servers.tokenizer.decode(ids[-1024:])))
         with lock, (target/"lengths.jsonl").open("a") as f:
