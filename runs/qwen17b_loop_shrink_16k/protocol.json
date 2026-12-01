@@ -134,7 +134,9 @@
     "report_separately": [
       "packed_positions",
       "nonpadding_tokens",
-      "supervised_tokens"
+      "supervised_tokens",
+      "unique_training_conversations",
+      "fraction_of_eligible_training_conversations_seen"
     ],
     "optimizer": "AdamW",
     "betas": [
@@ -200,7 +202,8 @@
       "seed": 42,
       "disjoint_from_training": true
     },
-    "packing": "seeded shuffled whole documents; shared frozen pack order; cycle to exact budget",
+    "packing": "official seeded next-fit whole-document order; the first 192000 packs are frozen across all four arms; cycle only if needed",
+    "budget_decision": "Fix 12000 optimizer steps of 16 packs. A 16384-position pack is the budget unit. Report allocated positions, actual nonpadding and supervised tokens, and unique training conversation coverage separately.",
     "isolation": "FA2 cu_seqlens per conversation; position_ids restart at zero"
   },
   "evaluation": {

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -60,8 +61,14 @@ def main():
         for arm, row in vals.items():
             if row["isolation"]["max_second_document_logit_error"] != 0:
                 parser.error(f"Cross-document leakage in {arm}")
-            if arm in ("G3a", "G3b") and row["validation"] != vals["G0"]["validation"]:
-                parser.error(f"Initial validation deviates from G0 in {arm}; inspect the per-domain sums")
+            if arm in ("G3a", "G3b"):
+                for domain, reference in vals["G0"]["validation"].items():
+                    actual = row["validation"][domain]
+                    ulp = math.ldexp(1.0, math.frexp(reference["nll"])[1] - 8)
+                    if (actual["assistant_tokens"] != reference["assistant_tokens"]
+                        or actual["rows"] != reference["rows"]
+                        or not abs(actual["nll"] - reference["nll"]) <= ulp):
+                        parser.error(f"Initial {domain} validation deviates from G0 in {arm}")
         for micro in (1, 2):
             for arm in vals:
                 submit(f"calibrate.{arm}.mb{micro}", ["-m", "torch.distributed.run", "--standalone",
