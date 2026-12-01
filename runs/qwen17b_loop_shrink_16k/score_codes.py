@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from zipfile import ZipFile
 
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--smoke", action="store_true")
     group.add_argument("--records", type=Path, help="Directory with the two extracted solution JSONL files")
+    group.add_argument("--archive", type=Path, help="Frozen code-export ZIP from the generation host")
     args = parser.parse_args()
     repo = args.upstream.resolve()
     git = ["git", "-c", f"safe.directory={repo}", "-C", str(repo)]
@@ -38,6 +40,12 @@ def main():
     sys.path.insert(0, str(repo))
     from scripts.eval import score_evalplus
 
+    export = None
+    if args.archive:
+        with ZipFile(args.archive) as archive:
+            export = json.loads(archive.read("CODE_EXPORT.json"))
+            if export["status"] != "COMPLETE" or export["official_revision"] != revision:
+                raise ValueError("Invalid code export for this scorer")
     results, items = {}, {}
     for name, (dataset, filename) in FILES.items():
         problems = read_rows(args.problems / filename)
@@ -47,7 +55,14 @@ def main():
             solutions[good["task_id"]].append(good["prompt"] + good["canonical_solution"])
             solutions[bad["task_id"]].append("def " + bad["entry_point"] + "(*args, **kw):\n    raise AssertionError")
         else:
-            for row in read_rows(args.records / (name + ".jsonl")):
+            if export:
+                with ZipFile(args.archive) as archive:
+                    records = [json.loads(line) for line in archive.read(name+".jsonl").splitlines()]
+                if len(records) != export["benchmarks"][name]["requests"]:
+                    raise ValueError(f"Archive has an incomplete {name} export")
+            else:
+                records = read_rows(args.records / (name + ".jsonl"))
+            for row in records:
                 if not isinstance(row["solution"], str):
                     raise ValueError(f"Invalid solution for {row['task_id']}")
                 solutions[row["task_id"]].append(row["solution"])
@@ -73,6 +88,8 @@ def main():
                              scored_problems=len(solutions))
     receipt = dict(status="COMPLETE", mode="fixture" if args.smoke else "benchmark",
                    official_revision=revision, results=results)
+    if export:
+        receipt["arm"] = export["arm"]
     target = args.out / ("SCORER_SMOKE.json" if args.smoke else "CODE_SCORES.json")
     if not args.smoke:
         by_problem = args.out/"CODE_ITEMS.json"

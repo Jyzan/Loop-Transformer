@@ -7,6 +7,7 @@ from statistics import mean
 import subprocess
 import sys
 import time
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
@@ -53,6 +54,27 @@ def read_status(relative, status="COMPLETE"):
     if result["status"] != status:
         raise ValueError(f"{relative} has status {result['status']}")
     return result
+
+
+def export_codes(arm):
+    from .score_codes import FILES
+    parent = OUT/"eval"/arm
+    receipt = dict(status="COMPLETE",arm=arm,official_revision=P["evaluation"]["upstream_revision"],
+                   benchmarks={})
+    archive_path = parent/"CODE_EXPORT.zip"
+    temporary = archive_path.with_suffix(".tmp")
+    with ZipFile(temporary,"w",compression=ZIP_DEFLATED) as archive:
+        for name in FILES:
+            stage = read_status(f"eval/{arm}/{name}/GENERATION_COMPLETE.json")
+            if (stage["stage"] != "solutions_exported" or stage["benchmark"] != name
+                    or stage["official_revision"] != receipt["official_revision"]
+                    or stage["requests"] != stage["problems"]*P["evaluation"]["samples"][name]):
+                raise ValueError(f"Unverified code generations in {arm}/{name}")
+            archive.write(parent/name/(name+".jsonl"),name+".jsonl")
+            receipt["benchmarks"][name] = stage
+        archive.writestr("CODE_EXPORT.json",json.dumps(receipt))
+    temporary.replace(archive_path)
+    write_json(parent/"CODE_EXPORT.json",receipt)
 
 
 def preflight():
@@ -208,7 +230,13 @@ def await_preflight():
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["budget","preflight","await-preflight","reconcile-official"])
+    cli.add_argument("action", choices=["budget","preflight","await-preflight","reconcile-official","export-code"])
+    cli.add_argument("--arm",choices=P["arms"])
     args = cli.parse_args()
-    {"budget":token_budget,"preflight":preflight,"await-preflight":await_preflight,
-     "reconcile-official":reconcile_official}[args.action]()
+    if args.action == "export-code":
+        if not args.arm:
+            cli.error("--arm is required for code export")
+        export_codes(args.arm)
+    else:
+        {"budget":token_budget,"preflight":preflight,"await-preflight":await_preflight,
+         "reconcile-official":reconcile_official}[args.action]()

@@ -18,12 +18,17 @@ def submit(name, argv, receipt, gpus=(), gpu_count=0, after=()):
     path.parent.mkdir(parents=True, exist_ok=True)
     spec = {"name": HERE.name + "." + name, "argv": [str(PYTHON), "-u", *map(str, argv)],
             "complete": str(OUT / receipt), "gpu_count": gpu_count, "gpu_indices": list(gpus) or None,
-            "after": list(after), "max_retries": 0, "cwd": "."}
+            "after": [job for job in after if job], "max_retries": 0, "cwd": "."}
     path.write_text(json.dumps(spec, indent=2) + "\n")
     identity = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "submit", str(path)],
                                        cwd=ROOT,text=True).strip()
     print(identity,flush=True)
-    return identity
+    return None if identity.startswith("Already complete:") else identity
+
+
+def code_export(arm, jobs):
+    return submit("export-code."+arm,["-m","runs."+HERE.name+".report","export-code","--arm",arm],
+                  f"eval/{arm}/CODE_EXPORT.json",after=jobs)
 
 
 def main():
@@ -37,6 +42,8 @@ def main():
                  "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("submit-preflight-report")
+    exports = commands.add_parser("submit-code-export")
+    exports.add_argument("--arm",choices=("G0","G1","G2_official","G3a","G3b"),required=True)
     commands.add_parser("progress")
     args = parser.parse_args()
     if args.command == "prepare":
@@ -90,6 +97,19 @@ def main():
                    f"smoke/{arm}/SERVING_PARITY.json",args.gpus,1)
     elif args.command == "submit-preflight-report":
         submit("preflight-report",["-m","runs."+HERE.name+".report","await-preflight"],"smoke/SMOKE.json")
+    elif args.command == "submit-code-export":
+        queue = json.loads(subprocess.check_output([sys.executable,str(ROOT/"scripts/queue.py"),"list"],cwd=ROOT))
+        after = []
+        for bench in ("humaneval_plus","mbpp_plus"):
+            rel = OUT/f"eval/{args.arm}/{bench}/GENERATION_COMPLETE.json"
+            if (ROOT/rel).exists() and json.loads((ROOT/rel).read_text()).get("status") == "COMPLETE":
+                continue
+            candidates = [j for j in queue["jobs"] if j["state"] in ("queued","running","tracked")
+                          and j["spec"].get("complete")==str(rel)]
+            if len(candidates)!=1:
+                parser.error(f"Expected one active {args.arm}/{bench} generation job")
+            after.append(candidates[0]["id"])
+        code_export(args.arm,after)
     elif args.command == "submit-g2":
         for receipt, status in (("smoke/OFFICIAL_AUDIT.json", "APPROVED"),
                                 ("smoke/G2_official/EOS.json", "COMPLETE")):
@@ -97,10 +117,12 @@ def main():
             if not path.is_file() or json.loads(path.read_text())["status"] != status:
                 parser.error("Missing passing preflight receipt: " + receipt)
         protocol = json.loads((HERE/"protocol.json").read_text())
+        jobs = {}
         for benchmark in protocol["evaluation"]["samples"]:
-            submit("official." + benchmark, ["-m", "runs." + HERE.name + ".eval", "generate",
+            jobs[benchmark] = submit("official." + benchmark, ["-m", "runs." + HERE.name + ".eval", "generate",
                    "--benchmark", benchmark], f"eval/G2_official/{benchmark}/GENERATION_COMPLETE.json",
                    args.gpus, 1)
+        code_export("G2_official",[jobs["humaneval_plus"],jobs["mbpp_plus"]])
     elif args.command in ("submit-workers","submit"):
         release = ROOT/OUT/"TRAINING_RELEASE.json"
         if not release.exists() or json.loads(release.read_text()).get("status") != "APPROVED":
@@ -121,10 +143,12 @@ def main():
                   f"runs/{arm}/TRAIN_COMPLETE.json",args.gpus,2)
         if args.command == "submit":
             for arm, worker in workers.items():
+                jobs = {}
                 for benchmark in benchmarks:
-                    submit(f"evaluate.{arm}.{benchmark}",["-m","runs."+HERE.name+".eval","generate",
+                    jobs[benchmark] = submit(f"evaluate.{arm}.{benchmark}",["-m","runs."+HERE.name+".eval","generate",
                            "--arm",arm,"--benchmark",benchmark],f"eval/{arm}/{benchmark}/GENERATION_COMPLETE.json",
                            args.gpus,1,after=(worker,))
+                code_export(arm,[jobs["humaneval_plus"],jobs["mbpp_plus"]])
     else:
         result = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "list"], cwd=ROOT)
         for job in json.loads(result)["jobs"]:
