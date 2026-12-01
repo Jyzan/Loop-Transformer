@@ -20,7 +20,10 @@ def submit(name, argv, receipt, gpus=(), gpu_count=0, after=()):
             "complete": str(OUT / receipt), "gpu_count": gpu_count, "gpu_indices": list(gpus) or None,
             "after": list(after), "max_retries": 0, "cwd": "."}
     path.write_text(json.dumps(spec, indent=2) + "\n")
-    subprocess.run([sys.executable, str(ROOT / "scripts/queue.py"), "submit", str(path)], cwd=ROOT, check=True)
+    identity = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "submit", str(path)],
+                                       cwd=ROOT,text=True).strip()
+    print(identity,flush=True)
+    return identity
 
 
 def main():
@@ -30,7 +33,8 @@ def main():
     prepare.add_argument("--workers", type=int, required=True)
     smoke = commands.add_parser("submit-smoke")
     smoke.add_argument("--gpus", type=int, nargs="+", required=True)
-    for name in ("submit-calibration", "submit-inference-calibration", "submit-g2-smoke", "submit-g2"):
+    for name in ("submit-calibration", "submit-inference-calibration", "submit-g2-smoke", "submit-g2",
+                 "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("progress")
     args = parser.parse_args()
@@ -90,6 +94,30 @@ def main():
             submit("official." + benchmark, ["-m", "runs." + HERE.name + ".eval", "generate",
                    "--benchmark", benchmark], f"eval/G2_official/{benchmark}/GENERATION_COMPLETE.json",
                    args.gpus, 1)
+    elif args.command in ("submit-workers","submit"):
+        release = ROOT/OUT/"TRAINING_RELEASE.json"
+        if not release.exists() or json.loads(release.read_text()).get("status") != "APPROVED":
+            parser.error("Formal training requires user review of the preflight and measured seven-task G2 results")
+        receipts = {}
+        for rel in ("smoke/SMOKE.json","calibration/PROFILE.json","eval/G2_official/G2_RECONCILIATION.json"):
+            receipts[rel] = json.loads((ROOT/OUT/rel).read_text())
+            if receipts[rel]["status"] != "COMPLETE":
+                parser.error("Incomplete preflight or reconciliation: " + rel)
+        if len(set(args.gpus)) < 2:
+            parser.error("The measured training configuration uses two GPUs per group")
+        benchmarks = json.loads((HERE/"protocol.json").read_text())["evaluation"]["samples"]
+        workers = {}
+        for arm in ("G3a","G3b","G0","G1"):
+            micro = receipts["calibration/PROFILE.json"]["training"][arm]["selected_microbatch"]
+            workers[arm] = submit("train."+arm,["-m","torch.distributed.run","--standalone",
+                  "--nproc-per-node=2","--module","runs."+HERE.name+".train","train","--arm",arm,"--micro", micro],
+                  f"runs/{arm}/TRAIN_COMPLETE.json",args.gpus,2)
+        if args.command == "submit":
+            for arm, worker in workers.items():
+                for benchmark in benchmarks:
+                    submit(f"evaluate.{arm}.{benchmark}",["-m","runs."+HERE.name+".eval","generate",
+                           "--arm",arm,"--benchmark",benchmark],f"eval/{arm}/{benchmark}/GENERATION_COMPLETE.json",
+                           args.gpus,1,after=(worker,))
     else:
         result = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "list"], cwd=ROOT)
         for job in json.loads(result)["jobs"]:

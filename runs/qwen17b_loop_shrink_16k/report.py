@@ -2,10 +2,14 @@
 
 import argparse
 import json
+import math
+from statistics import mean
+import subprocess
+import sys
 
 import numpy as np
 
-from .smoke import OUT, P, write_json
+from .smoke import HERE, OUT, P, ROOT, write_json
 
 
 def token_budget():
@@ -43,8 +47,135 @@ def token_budget():
     print(json.dumps(result), flush=True)
 
 
+def read_status(relative, status="COMPLETE"):
+    result = json.loads((OUT/relative).read_text())
+    if result["status"] != status:
+        raise ValueError(f"{relative} has status {result['status']}")
+    return result
+
+
+def preflight():
+    audit = read_status("smoke/OFFICIAL_AUDIT.json", "APPROVED")
+    data = read_status("data/packed/COMPLETE.json")
+    budget = read_status("data/TOKEN_BUDGET.json")
+    eos = read_status("smoke/G2_official/EOS.json")
+    if (data["hard_truncated"] or data["eos_suffix_fraction"] != 1.0 or
+            min(data["train_close_think"], data["val_close_think"]) < 0.995):
+        raise ValueError("Data integrity gate failed")
+    queue = json.loads(subprocess.check_output([sys.executable, str(ROOT/"scripts/queue.py"), "list"],
+                                               cwd=ROOT))
+    jobs = {j["spec"]["name"]: j for j in sorted(queue["jobs"], key=lambda j:j["submitted"])}
+    vals, training, inference = {}, {}, {}
+    for arm in ("G0", "G3a", "G3b", "G1"):
+        val = read_status(f"smoke/{arm}/VAL0.json")
+        if val["isolation"]["max_second_document_logit_error"] != 0 or val["validation"]["all"]["rows"] != 1500:
+            raise ValueError(f"Invalid FA2 or validation coverage in {arm}")
+        if arm == "G0" and val["isolation"]["native_g0_hidden_error"] != 0:
+            raise ValueError("G0 is not identical to native HF")
+        if arm in ("G3a","G3b"):
+            for domain, reference in vals["G0"]["validation"].items():
+                actual = val["validation"][domain]
+                error = abs(actual["nll"] - reference["nll"])
+                bf16_ulp = math.ldexp(1.0, math.frexp(reference["nll"])[1] - 8)
+                if (actual["assistant_tokens"] != reference["assistant_tokens"] or
+                        actual["rows"] != reference["rows"] or not error <= bf16_ulp):
+                    raise ValueError(f"Step-zero NLL differs beyond BF16 precision in {arm}/{domain}")
+        vals[arm] = {k:val[k] for k in ("validation","isolation","seconds","gpu","checkout")}
+        trials = []
+        for micro in (1,2):
+            rel = f"calibration/{arm}/mb{micro}/TRAIN_PROFILE.json"
+            if not (OUT/rel).exists():
+                job = jobs.get(f"{HERE.name}.calibrate.{arm}.mb{micro}")
+                if job and job["state"] == "failed" and job["attempts"][-1]["reason"].startswith("oom"):
+                    continue
+            row = read_status(rel)
+            if row["steps"] != 10 or row["world"] != 2 or not row["exact_reload_logits"]:
+                raise ValueError(f"Incomplete full-step or checkpoint calibration in {rel}")
+            trials.append(row)
+        if not trials:
+            raise ValueError(f"No viable two-GPU microbatch for {arm}")
+        best = min(trials, key=lambda t: mean(t["step_seconds"]))
+        cfg = P["training"]
+        eta = (cfg["steps"] * mean(best["step_seconds"]) + len(cfg["full_checkpoints"])*best["save_seconds"]
+               + (cfg["steps"]//cfg["validation"]["every_steps"])*val["seconds"])
+        training[arm] = dict(selected_microbatch=best["microbatch"], grad_accum=best["grad_accum"],
+                             estimated_train_val_save_seconds=eta, trials=trials)
+    for arm in P["arms"]:
+        perf = read_status(f"calibration/{arm}/INFERENCE_PROFILE.json")
+        selected = {}
+        for length in (P["training"]["sequence_length"],P["evaluation"]["checkpoint_context_limit"]):
+            trials = [t for t in perf["trials"] if t["context"]==length and t["preemptions"]==0]
+            if not trials:
+                raise ValueError(f"No steady profile at context {length} in {arm}")
+            selected[length] = max(trials, key=lambda t:t["generated_tokens_per_wall_second"])["slots"]
+        inference[arm] = dict(selected_slots=selected, **perf)
+    checkout = subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    profile = dict(status="COMPLETE",checkout=checkout, training=training, inference=inference,
+                   four_groups_concurrent_eta_seconds=max(r["estimated_train_val_save_seconds"] for r in training.values()),
+                   eta_scope="12k training steps, 12 validations and 3 saves; 2 GPUs per group; excludes queue and generation")
+    write_json(OUT/"calibration/PROFILE.json",profile)
+    write_json(OUT/"smoke/SMOKE.json",dict(status="COMPLETE",checkout=checkout,official_audit=audit,
+               data_integrity=data, budget=budget, step_zero=vals, eos=eos, calibration="calibration/PROFILE.json"))
+    print("Verified training, inference, EOS, document isolation, validation and data coverage.")
+
+
+def reconcile_official():
+    entry = P["evaluation"]
+    base = OUT / "eval/G2_official"
+    code = read_status("eval/G2_official/CODE_SCORES.json")
+    if code["mode"] != "benchmark" or code["official_revision"] != entry["upstream_revision"]:
+        raise ValueError("Missing full official-revision EvalPlus results")
+    reference = entry["reference_percent"]
+    results = {}
+    for i,name in enumerate(reference["order"]):
+        stage = read_status(f"eval/G2_official/{name}/GENERATION_COMPLETE.json")
+        if name in code["results"]:
+            score = code["results"][name]
+            problems = score["scored_problems"]
+            fraction = score["pass_at_1,plus"]
+            extra = {"base_percent":100*score["pass_at_1,base"]}
+            if stage["requests"] != score["submitted_requests"] or stage["problems"] != problems:
+                raise ValueError(f"EvalPlus export and offline scorer disagree for {name}")
+        else:
+            score = stage["scores"]
+            problems = score["documents"]
+            fraction = score["math_verify,none"]
+            extra = {}
+        with (base/name/"lengths.jsonl").open() as source:
+            lengths = {}
+            for line in source:
+                row = json.loads(line)
+                key = (row["prompt"],row["seed"])
+                if key in lengths and lengths[key] != row:
+                    raise ValueError(f"Conflicting duplicate response for {name}: {key}")
+                lengths[key] = row
+        total = problems * entry["samples"][name]
+        if len(lengths) != total:
+            raise ValueError(f"{name} has {len(lengths)} unique responses for {total} expected requests")
+        rows = list(lengths.values())
+        trunc = sum(row["truncated"] for row in rows)
+        pct = 100*fraction
+        results[name] = dict(problems=problems,samples=entry["samples"][name],requests=total,percent=pct,
+                             card_percent=reference["model_card"][i],paper_percent=reference["paper_table_1"][i],
+                             delta_card_pp=pct-reference["model_card"][i],delta_paper_pp=pct-reference["paper_table_1"][i],
+                             truncated=trunc,truncated_fraction=trunc/total,
+                             hit_eos=sum(r["hit_eos"] for r in rows),
+                             mean_output_tokens=mean(r["gen_tokens"] for r in rows),**extra)
+    macro = mean(r["percent"] for r in results.values())
+    total = sum(r["requests"] for r in results.values())
+    truncated = sum(r["truncated"] for r in results.values())
+    report = dict(status="COMPLETE",arm="G2_official",checkpoint=P["arms"]["G2_official"]["revision"],
+                  scorer_revision=entry["upstream_revision"],seed=entry["seed"],benchmarks=results,
+                  seven_macro_percent=macro,delta_card_pp=macro-reference["model_card_macro"],
+                  delta_paper_pp=macro-reference["paper_macro"],requests=total,truncated=truncated,
+                  truncated_fraction=truncated/total,nominal_generation_cap=entry["requested_max_new_tokens"],
+                  effective_generation_cap="32768 - prompt tokens",training_release="requires user review")
+    write_json(base/"G2_RECONCILIATION.json",report)
+    print(json.dumps(report,indent=2),flush=True)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["budget"])
-    cli.parse_args()
-    token_budget()
+    cli.add_argument("action", choices=["budget","preflight","reconcile-official"])
+    args = cli.parse_args()
+    {"budget":token_budget,"preflight":preflight,"reconcile-official":reconcile_official}[args.action]()

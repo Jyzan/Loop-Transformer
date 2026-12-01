@@ -34,7 +34,7 @@ def save(path, obj):
 
 
 @contextmanager
-def serving():
+def serving(checkpoint=MODEL, custom=False, slot_limit=None):
     import torch
     if subprocess.check_output(["git","-C",str(UP),"rev-parse","HEAD"],text=True).strip() != E["upstream_revision"]:
         raise ValueError("Upstream checkout mismatch")
@@ -49,8 +49,19 @@ def serving():
         import socket
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", int(url.rsplit(":",1)[1])))
-    proc = subprocess.Popen([sys.executable,"-u","-m","scripts.serve","--checkpoint",str(MODEL),
-                             "--gpus",*map(str,gpus),"--port",str(start)], cwd=UP, start_new_session=True)
+    if custom or slot_limit is not None:
+        if len(gpus) != 1:
+            raise ValueError("Each queue shard uses exactly one minisgl server")
+        sampling = {k:E[k] for k in ("temperature","top_p","top_k")}
+        sampling["max_tokens"] = E["requested_max_new_tokens"]
+        command = [sys.executable,"-u","-m","runs."+HERE.name+".serving","--model-path",str(checkpoint),
+                   "--port",str(start),"--sampling",json.dumps(sampling)]
+        if slot_limit is not None:
+            command += ["--max-running-requests",str(slot_limit)]
+        proc = subprocess.Popen(command,cwd=ROOT,start_new_session=True)
+    else:
+        proc = subprocess.Popen([sys.executable,"-u","-m","scripts.serve","--checkpoint",str(checkpoint),
+                                 "--gpus",*map(str,gpus),"--port",str(start)], cwd=UP, start_new_session=True)
     try:
         for url in urls:
             while True:
@@ -59,7 +70,7 @@ def serving():
                 try:
                     with urllib.request.urlopen(url+"/v1/models",timeout=3) as f:
                         model_path = Path(json.load(f)["data"][0]["root"]).resolve()
-                    if model_path != MODEL.resolve():
+                    if model_path != checkpoint.resolve():
                         raise ValueError(f"Unexpected served checkpoint {model_path}")
                     break
                 except (urllib.error.URLError, TimeoutError):
@@ -67,7 +78,15 @@ def serving():
         print("Official servers ready", urls, "GPUs", gpus, torch.cuda.get_device_name(0), flush=True)
         yield urls
     finally:
-        if proc.poll() is None:
+        if custom or slot_limit is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        elif proc.poll() is None:
             proc.send_signal(signal.SIGINT)
         proc.wait()
 
@@ -109,16 +128,26 @@ def official_smoke():
     save(OUT/"smoke/G2_official/EOS.json", dict(status="COMPLETE", **stats))
 
 
-def generate(benchmark):
+def generate(benchmark, arm="G2_official"):
     import yaml
     sys.path.insert(0, str(UP))
     from scripts import eval as official
     from minisgl.scheduler.repeat import ends_in_repeat
     os.chdir(UP)
     config = yaml.safe_load((UP/"configs/eval.yaml").read_text())
-    target = OUT/"eval/G2_official"/benchmark
+    checkpoint = MODEL
+    slots = None
+    if arm != "G2_official":
+        checkpoint = OUT/"runs"/arm/"serving_12000"
+        manifest = json.loads((checkpoint/"EXPORT.json").read_text())
+        if (manifest["arm"],manifest["step"]) != (arm,P["training"]["main_eval_step"]):
+            raise ValueError("Wrong full-training evaluation checkpoint")
+        profiles = json.loads((OUT/"calibration/PROFILE.json").read_text())
+        slots = profiles["inference"][arm]["selected_slots"][str(E["checkpoint_context_limit"])]
+    target = OUT/"eval"/arm/benchmark
     target.mkdir(parents=True,exist_ok=True)
     started = time.monotonic()
+    checkout = subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
     lock = threading.Lock()
     # Observe raw responses before the official scorer strips the stop token.
     def observed_open(request, *args, **kwargs):
@@ -145,7 +174,7 @@ def generate(benchmark):
             f.write(json.dumps(row)+"\n")
         return io.BytesIO(raw)
     official.urllib = SimpleNamespace(request=SimpleNamespace(Request=urllib.request.Request, urlopen=observed_open))
-    with serving() as urls:
+    with serving(checkpoint,custom=arm not in ("G0","G2_official"),slot_limit=slots) as urls:
         servers = official.Servers.connect(urls, target/"replies.jsonl", E["seed"])
         entry = config["benchmarks"][benchmark]
         if "evalplus" in entry:
@@ -165,7 +194,7 @@ def generate(benchmark):
             result = dict(stage="scored", scores=scores[benchmark])
     save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark,
          seconds=time.monotonic()-started, official_revision=E["upstream_revision"],
-         checkout=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip(),
+         checkout=checkout,
          **result))
 
 
@@ -173,10 +202,11 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("action", choices=["official-smoke","generate"])
     cli.add_argument("--benchmark", choices=E["samples"])
+    cli.add_argument("--arm", choices=P["arms"], default="G2_official")
     args = cli.parse_args()
     if args.action == "official-smoke":
         official_smoke()
     elif args.benchmark:
-        generate(args.benchmark)
+        generate(args.benchmark,args.arm)
     else:
         cli.error("--benchmark is required for generation")

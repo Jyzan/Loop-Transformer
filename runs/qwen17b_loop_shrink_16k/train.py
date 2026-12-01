@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 
@@ -81,6 +82,7 @@ class FullSFT:
             path.parent.mkdir(parents=True, exist_ok=True)
             temp = path.with_suffix(".partial")
             torch.save(dict(step=step, arm=self.model.arm, master=[x.detach() for x in self.master],
+                            names=[k for k,_ in self.model.named_parameters()],
                             optimizer=self.opt.state_dict(), scheduler=self.sched.state_dict(),
                             rng=torch.get_rng_state(), cuda_rng=torch.cuda.get_rng_state()),temp)
             temp.replace(path)
@@ -100,6 +102,28 @@ class FullSFT:
         torch.set_rng_state(state["rng"])
         torch.cuda.set_rng_state(state["cuda_rng"])
         return state["step"]
+
+    @torch.no_grad()
+    def bridge_metrics(self):
+        metrics = {}
+        for name, bridge in self.model.bridges.items():
+            w = bridge.proj.weight.detach().float()
+            sv = torch.linalg.svdvals(w)
+            mass = sv.sum()
+            positive = sv[sv>0]
+            if positive.numel():
+                probability = positive / mass
+                rank = (-torch.sum(probability * probability.log())).exp().item()
+            else:
+                rank = 0.0
+            row = dict(frobenius=w.norm().item(), sigma_max=sv[0].item(), effective_rank=rank,
+                       rmsnorm_weight_rms=bridge.norm.weight.float().square().mean().sqrt().item())
+            if bridge.concat:
+                pre, loop = w.split(w.shape[0], dim=1)
+                row.update(pre_diag_mean=pre.diagonal().mean().item(), pre_diag_std=pre.diagonal().std().item(),
+                           loop_block_frobenius=loop.norm().item())
+            metrics[name] = row
+        return metrics
 
 
 def run(args):
@@ -122,6 +146,9 @@ def run(args):
             raise FileExistsError("Existing training metrics require an explicit checkpoint resume")
         if rank == 0:
             print(args.arm, args.action, "world",world, "micro",args.micro, "steps",steps,flush=True)
+        checkout = subprocess.check_output(["git","rev-parse","HEAD"], cwd=ROOT,text=True).strip()
+        if not calibration and rank==0 and runner.model.bridges and start==0:
+            write_json(base/"bridge_0.json", runner.bridge_metrics())
         history = []
         torch.cuda.reset_peak_memory_stats()
         for i in range(start,steps):
@@ -144,6 +171,8 @@ def run(args):
                     dist.barrier()
             if not calibration and i+1 in cfg["full_checkpoints"]:
                 runner.save(base/f"step_{i+1}.pt",i+1)
+                if rank==0 and runner.model.bridges:
+                    write_json(base/f"bridge_{i+1}.json",runner.bridge_metrics())
         peak = torch.tensor(torch.cuda.max_memory_allocated()/2**20,device="cuda")
         if world > 1:
             dist.all_reduce(peak,op=dist.ReduceOp.MAX)
@@ -174,12 +203,27 @@ def run(args):
             if rank==0:
                 scratch.cleanup()
                 write_json(base/"TRAIN_PROFILE.json", dict(status="COMPLETE",arm=args.arm,
-                           gpu=torch.cuda.get_device_name(),world=world,microbatch=args.micro,
+                           checkout=checkout,gpu=torch.cuda.get_device_name(),world=world,microbatch=args.micro,
                            grad_accum=cfg["global_sequences_per_step"]//(world*args.micro),steps=steps,
                            step_seconds=history,save_seconds=save_s,reload_seconds=time.monotonic()-reload_begin,
                            peak_training_allocated_mib=peak.item(),exact_reload_logits=True))
         elif rank==0:
-            write_json(base/"TRAIN_COMPLETE.json",dict(status="COMPLETE",step=steps,arm=args.arm))
+            from safetensors.torch import save_file
+            from .profile import serving_layout
+            destination = base/f"serving_{steps}"
+            if not (destination/"EXPORT.json").exists():
+                with tempfile.TemporaryDirectory(dir=base) as temp:
+                    stage = Path(temp)/"checkpoint"
+                    stage.mkdir()
+                    serving_layout(args.arm, stage, initial=False)
+                    state = {name.removeprefix("backbone."):p.detach().cpu().contiguous()
+                             for name,p in runner.model.named_parameters()}
+                    save_file(state, stage/"model.safetensors")
+                    write_json(stage/"EXPORT.json",dict(arm=args.arm,step=steps,checkout=checkout,
+                               trainable_parameters=sum(p.numel() for p in runner.weights)))
+                    stage.rename(destination)
+            write_json(base/"TRAIN_COMPLETE.json",dict(status="COMPLETE",step=steps,arm=args.arm,
+                       checkout=checkout,serving=destination.name))
     finally:
         if dist.is_initialized():
             dist.destroy_process_group()

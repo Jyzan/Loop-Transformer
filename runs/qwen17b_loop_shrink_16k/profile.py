@@ -15,7 +15,7 @@ from .models import Bridge
 from .smoke import OUT, P, ROOT, write_json
 
 
-def export_initial(arm, dest):
+def serving_layout(arm, dest, *, initial):
     base = ROOT / "models/Qwen3-1.7B-Base"
     official = ROOT / P["data"]["tokenizer"]
     if arm == "G2_official":
@@ -31,9 +31,10 @@ def export_initial(arm, dest):
                  "generation_config.json"):
         if (official/name).exists():
             (dest/name).symlink_to(official/name)
-    for source in base.glob("*.safetensors"):
-        (dest/source.name).symlink_to(source)
-    if arm in ("G3a", "G3b"):
+    if initial:
+        for source in base.glob("*.safetensors"):
+            (dest/source.name).symlink_to(source)
+    if initial and arm in ("G3a", "G3b"):
         state = {}
         for start, _ in P["arms"][arm]["core"][1:]:
             bridge = Bridge(arm, cfg["hidden_size"], device="cpu", dtype=torch.bfloat16)
@@ -62,7 +63,7 @@ def run(arm):
         if len(prompt_stream) >= max(context_sizes) + SchedulerConfig.max_running_req:
             break
     with tempfile.TemporaryDirectory(dir=target) as temp:
-        path = export_initial(arm, Path(temp))
+        path = serving_layout(arm, Path(temp), initial=True)
         engine = LLM(str(path), max_seq_len_override=max(context_sizes))
         try:
             if engine.engine.max_seq_len != max(context_sizes):
