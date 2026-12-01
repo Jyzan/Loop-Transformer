@@ -33,7 +33,7 @@ def main():
     prepare.add_argument("--workers", type=int, required=True)
     smoke = commands.add_parser("submit-smoke")
     smoke.add_argument("--gpus", type=int, nargs="+", required=True)
-    for name in ("submit-calibration", "submit-inference-calibration", "submit-g2-smoke", "submit-g2",
+    for name in ("submit-calibration", "submit-inference-calibration", "submit-serving-parity", "submit-g2-smoke", "submit-g2",
                  "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("submit-preflight-report")
@@ -84,6 +84,10 @@ def main():
         for arm in ("G3a", "G3b", "G1", "G0", "G2_official"):
             submit("inference-profile." + arm, ["-m", "runs." + HERE.name + ".profile", "--arm", arm],
                    f"calibration/{arm}/INFERENCE_PROFILE.json", args.gpus, 1)
+    elif args.command == "submit-serving-parity":
+        for arm in ("G3a","G3b","G1"):
+            submit("serving-parity."+arm,["-m","runs."+HERE.name+".parity","compare","--arm",arm],
+                   f"smoke/{arm}/SERVING_PARITY.json",args.gpus,1)
     elif args.command == "submit-preflight-report":
         submit("preflight-report",["-m","runs."+HERE.name+".report","await-preflight"],"smoke/SMOKE.json")
     elif args.command == "submit-g2":

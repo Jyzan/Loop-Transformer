@@ -38,7 +38,7 @@ def main():
     sys.path.insert(0, str(repo))
     from scripts.eval import score_evalplus
 
-    results = {}
+    results, items = {}, {}
     for name, (dataset, filename) in FILES.items():
         problems = read_rows(args.problems / filename)
         solutions = defaultdict(list)
@@ -64,13 +64,21 @@ def main():
                 if (diagnostics[good["task_id"]][0][level] != "pass" or
                         diagnostics[bad["task_id"]][0][level] == "pass"):
                     raise ValueError(f"{name} canonical/negative control failed at {level}")
-        elif any(len(diagnostics[task]) != len(items) for task, items in solutions.items()):
+        elif any(len(diagnostics[task]) != len(replies) for task, replies in solutions.items()):
             raise ValueError(f"Incomplete {name} scoring output")
+        if not args.smoke:
+            items[name] = {task: {level:sum(check[level+"_status"]=="pass" for check in diagnostics[task])/len(replies)
+                                  for level in ("base","plus")} for task,replies in solutions.items()}
         results[name] = dict(scores, submitted_requests=sum(map(len, solutions.values())),
                              scored_problems=len(solutions))
     receipt = dict(status="COMPLETE", mode="fixture" if args.smoke else "benchmark",
                    official_revision=revision, results=results)
     target = args.out / ("SCORER_SMOKE.json" if args.smoke else "CODE_SCORES.json")
+    if not args.smoke:
+        by_problem = args.out/"CODE_ITEMS.json"
+        temporary = by_problem.with_suffix(".tmp")
+        temporary.write_text(json.dumps(items,indent=2)+"\n")
+        temporary.replace(by_problem)
     temporary = target.with_suffix(".tmp")
     temporary.write_text(json.dumps(receipt, indent=2) + "\n")
     temporary.replace(target)
