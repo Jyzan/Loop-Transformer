@@ -29,7 +29,7 @@ def main():
     prepare.add_argument("--workers", type=int, required=True)
     smoke = commands.add_parser("submit-smoke")
     smoke.add_argument("--gpus", type=int, nargs="+", required=True)
-    for name in ("submit-g2-smoke", "submit-g2"):
+    for name in ("submit-calibration", "submit-g2-smoke", "submit-g2"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("progress")
     args = parser.parse_args()
@@ -47,10 +47,32 @@ def main():
     elif args.command == "submit-g2-smoke":
         submit("official.eos", ["-m", "runs." + HERE.name + ".eval", "official-smoke"],
                "smoke/G2_official/EOS.json", args.gpus, 1)
+    elif args.command == "submit-calibration":
+        if len(set(args.gpus)) < 2:
+            parser.error("Training calibration needs two distinct GPUs")
+        root = ROOT / OUT / "smoke"
+        def read_pass(path):
+            if not path.is_file() or (result := json.loads(path.read_text()))["status"] != "COMPLETE":
+                parser.error(f"Missing successful preflight: {path}")
+            return result
+        read_pass(root / "G2_official/EOS.json")
+        vals = {arm: read_pass(root / arm / "VAL0.json") for arm in ("G0", "G3a", "G3b", "G1")}
+        for arm, row in vals.items():
+            if row["isolation"]["max_second_document_logit_error"] != 0:
+                parser.error(f"Cross-document leakage in {arm}")
+            if arm in ("G3a", "G3b") and row["validation"] != vals["G0"]["validation"]:
+                parser.error(f"Initial validation deviates from G0 in {arm}; inspect the per-domain sums")
+        for micro in (1, 2):
+            for arm in vals:
+                submit(f"calibrate.{arm}.mb{micro}", ["-m", "torch.distributed.run", "--standalone",
+                       "--nproc-per-node=2", "--module", "runs." + HERE.name + ".train",
+                       "calibrate", "--arm", arm, "--micro", micro],
+                       f"calibration/{arm}/mb{micro}/TRAIN_PROFILE.json", args.gpus, 2)
     elif args.command == "submit-g2":
-        for receipt in ("smoke/SMOKE.json", "calibration/PROFILE.json"):
+        for receipt, status in (("smoke/OFFICIAL_AUDIT.json", "APPROVED"),
+                                ("smoke/G2_official/EOS.json", "COMPLETE")):
             path = ROOT/OUT/receipt
-            if not path.is_file() or json.loads(path.read_text())["status"] != "COMPLETE":
+            if not path.is_file() or json.loads(path.read_text())["status"] != status:
                 parser.error("Missing passing preflight receipt: " + receipt)
         protocol = json.loads((HERE/"protocol.json").read_text())
         for benchmark in protocol["evaluation"]["samples"]:

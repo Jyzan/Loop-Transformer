@@ -113,10 +113,12 @@ def generate(benchmark):
     import yaml
     sys.path.insert(0, str(UP))
     from scripts import eval as official
+    from minisgl.scheduler.repeat import ends_in_repeat
     os.chdir(UP)
     config = yaml.safe_load((UP/"configs/eval.yaml").read_text())
     target = OUT/"eval/G2_official"/benchmark
     target.mkdir(parents=True,exist_ok=True)
+    started = time.monotonic()
     lock = threading.Lock()
     # Observe raw responses before the official scorer strips the stop token.
     def observed_open(request, *args, **kwargs):
@@ -136,7 +138,9 @@ def generate(benchmark):
                    prompt_tokens=len(prompt), gen_tokens=len(ids), hit_eos=hit_eos,
                    requested_max_new_tokens=E["requested_max_new_tokens"], effective_max_new_tokens=cap,
                    hit_effective_cap=len(ids)==cap, hit_32k_trunc=not hit_eos and len(ids)==32768,
-                   truncated=not hit_eos and len(ids)==cap, has_close_think=151668 in ids)
+                   truncated=not hit_eos and len(ids)==cap, has_close_think=151668 in ids,
+                   has_boxed="\\boxed" in servers.tokenizer.decode(ids),
+                   tail_1024_ends_in_repeat=ends_in_repeat(servers.tokenizer.decode(ids[-1024:])))
         with lock, (target/"lengths.jsonl").open("a") as f:
             f.write(json.dumps(row)+"\n")
         return io.BytesIO(raw)
@@ -159,7 +163,10 @@ def generate(benchmark):
         else:
             scores = official.run(servers,config,[benchmark],target,E["seed"])
             result = dict(stage="scored", scores=scores[benchmark])
-    save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark, **result))
+    save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark,
+         seconds=time.monotonic()-started, official_revision=E["upstream_revision"],
+         checkout=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip(),
+         **result))
 
 
 if __name__ == "__main__":
