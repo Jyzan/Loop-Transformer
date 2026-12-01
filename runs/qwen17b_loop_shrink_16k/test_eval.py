@@ -1,6 +1,9 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from .eval import E, length_diagnostics
+from .eval import E, finish_interrupted_cache, length_diagnostics, restore_response_lengths
 
 
 class MinisglResponseTests(unittest.TestCase):
@@ -26,6 +29,27 @@ class MinisglResponseTests(unittest.TestCase):
         for ids in ([],[42]*5):
             with self.assertRaises(ValueError):
                 length_diagnostics(E["checkpoint_context_limit"]-4,ids)
+
+    def test_retry_preserves_committed_replies_and_removes_orphan_diagnostics(self):
+        with TemporaryDirectory() as directory:
+            cache = Path(directory) / "replies.jsonl"
+            reply = {"prompt": "a", "seed": 0, "tokens": [5]}
+            raw = json.dumps(reply).encode()
+            cache.write_bytes(raw + b'\n{"prompt":')
+            finish_interrupted_cache(cache)
+            self.assertEqual(cache.read_bytes(), raw + b"\n")
+            cache.write_bytes(raw)
+            finish_interrupted_cache(cache)
+            self.assertEqual(cache.read_bytes(), raw + b"\n")
+            lengths = Path(directory) / "lengths.jsonl"
+            good = {"prompt": "a", "seed": 0, "gen_tokens": 2, "hit_eos": True}
+            orphan = dict(good, prompt="b")
+            lengths.write_text("\n".join(json.dumps(row) for row in (good, good, orphan)) + '\n{"prompt":')
+            saved = {("a", 0): [5]}
+            restore_response_lengths(lengths, saved)
+            self.assertEqual([json.loads(line) for line in lengths.read_text().splitlines()], [good])
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                restore_response_lengths(lengths, {("a", 0): [5, 6]})
 
 
 if __name__ == "__main__":

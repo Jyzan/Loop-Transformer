@@ -13,12 +13,14 @@ OUT = Path("artifacts") / HERE.name
 PYTHON = ROOT / ".venv-loopres/bin/python"
 
 
-def submit(name, argv, receipt, gpus=(), gpu_count=0, after=()):
+def submit(name, argv, receipt, gpus=(), gpu_count=0, after=(), batch_profiles=()):
     path = ROOT / OUT / "queue" / (name + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     spec = {"name": HERE.name + "." + name, "argv": [str(PYTHON), "-u", *map(str, argv)],
             "complete": str(OUT / receipt), "gpu_count": gpu_count, "gpu_indices": list(gpus) or None,
             "after": [job for job in after if job], "max_retries": 0, "cwd": "."}
+    if batch_profiles:
+        spec.update(batch_profiles=batch_profiles, max_retries=len(batch_profiles)-1)
     path.write_text(json.dumps(spec, indent=2) + "\n")
     identity = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "submit", str(path)],
                                        cwd=ROOT,text=True).strip()
@@ -29,6 +31,16 @@ def submit(name, argv, receipt, gpus=(), gpu_count=0, after=()):
 def code_export(arm, jobs):
     return submit("export-code."+arm,["-m","runs."+HERE.name+".report","export-code","--arm",arm],
                   f"eval/{arm}/CODE_EXPORT.json",after=jobs)
+
+
+def evaluation_batches(profile, context):
+    selected = profile["selected_slots"][str(context)]
+    trials = [t for t in profile["trials"] if t["context"] == context and t["preemptions"] == 0
+              and t["slots"] <= selected]
+    if selected not in {t["slots"] for t in trials}:
+        raise ValueError("Selected serving concurrency has no successful long-context trial")
+    return [{"batch_size": t["slots"], "peak_mib": math.ceil(t["peak_reserved_mib"]),
+             "samples_per_second": t["generated_tokens_per_wall_second"] / t["decode_steps"]} for t in trials]
 
 
 def main():
@@ -137,7 +149,7 @@ def main():
                 parser.error("Incomplete preflight or reconciliation: " + rel)
         if len(set(args.gpus)) < 2:
             parser.error("The measured training configuration uses two GPUs per group")
-        benchmarks = json.loads((HERE/"protocol.json").read_text())["evaluation"]["samples"]
+        evaluation = json.loads((HERE/"protocol.json").read_text())["evaluation"]
         workers = {}
         for arm in ("G3a","G3b","G0","G1"):
             micro = receipts["calibration/PROFILE.json"]["training"][arm]["selected_microbatch"]
@@ -147,10 +159,13 @@ def main():
         if args.command == "submit":
             for arm, worker in workers.items():
                 jobs = {}
-                for benchmark in benchmarks:
+                options = evaluation_batches(receipts["calibration/PROFILE.json"]["inference"][arm],
+                                             evaluation["checkpoint_context_limit"])
+                for benchmark in evaluation["samples"]:
                     jobs[benchmark] = submit(f"evaluate.{arm}.{benchmark}",["-m","runs."+HERE.name+".eval","generate",
-                           "--arm",arm,"--benchmark",benchmark],f"eval/{arm}/{benchmark}/GENERATION_COMPLETE.json",
-                           args.gpus,1,after=(worker,))
+                           "--arm",arm,"--benchmark",benchmark,"--slots","{batch_size}"],
+                           f"eval/{arm}/{benchmark}/GENERATION_COMPLETE.json", args.gpus,1,
+                           after=(worker,),batch_profiles=options)
                 code_export(arm,[jobs["humaneval_plus"],jobs["mbpp_plus"]])
     else:
         result = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "list"], cwd=ROOT)

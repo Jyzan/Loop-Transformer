@@ -49,6 +49,65 @@ def length_diagnostics(prompt_length, ids, requested=None):
                 effective_cap_minus_returned=cap-len(ids))
 
 
+def finish_interrupted_cache(path):
+    """Recover an unterminated final append without changing completed reply records."""
+    if not path.is_file() or not path.stat().st_size:
+        return
+    with path.open("rb") as source:
+        source.seek(-1, os.SEEK_END)
+        if source.read(1) == b"\n":
+            return
+        source.seek(0)
+        temporary = path.with_suffix(".tmp")
+        with temporary.open("wb") as out:
+            for line in source:
+                if line.endswith(b"\n"):
+                    out.write(line)
+                else:
+                    try:
+                        json.loads(line)
+                    except ValueError:
+                        print(f"Retrying the uncommitted last reply in {path}", flush=True)
+                        break
+                    out.write(line + b"\n")
+    temporary.replace(path)
+
+
+def restore_response_lengths(path, saved):
+    """Keep diagnostics for replies already committed by the official client before a retry."""
+    if not path.exists() and not saved:
+        return
+    retained = {}
+    changed = False
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                if line.endswith("\n"):
+                    raise
+                changed = True
+                continue
+            key = (row["prompt"], row["seed"])
+            if key not in saved:
+                changed = True
+                continue
+            if len(saved[key]) + int(row["hit_eos"]) != row["gen_tokens"]:
+                raise ValueError(f"Cached output and diagnostics disagree for {key}")
+            if key in retained and row != retained[key]:
+                raise ValueError(f"Conflicting cached diagnostics for {key}")
+            changed |= key in retained or not line.endswith("\n")
+            retained[key] = row
+    if retained.keys() != saved.keys():
+        raise ValueError("A cached generation has no verified length record")
+    if changed:
+        temporary = path.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as out:
+            for row in retained.values():
+                out.write(json.dumps(row) + "\n")
+        temporary.replace(path)
+
+
 @contextmanager
 def serving(checkpoint=MODEL, custom=False, slot_limit=None):
     import torch
@@ -162,7 +221,7 @@ def official_boundary_smoke():
     save(OUT/"smoke/G2_official/LENGTH_STOP.json",dict(status="COMPLETE",trials=rows))
 
 
-def generate(benchmark, arm="G2_official"):
+def generate(benchmark, arm="G2_official", slots=None):
     import yaml
     sys.path.insert(0, str(UP))
     from scripts import eval as official
@@ -170,16 +229,26 @@ def generate(benchmark, arm="G2_official"):
     os.chdir(UP)
     config = yaml.safe_load((UP/"configs/eval.yaml").read_text())
     checkpoint = MODEL
-    slots = None
+    if arm == "G2_official" and slots is not None:
+        raise ValueError("The published G2 server uses its official concurrency settings")
     if arm != "G2_official":
         checkpoint = OUT/"runs"/arm/"serving_12000"
         manifest = json.loads((checkpoint/"EXPORT.json").read_text())
         if (manifest["arm"],manifest["step"]) != (arm,P["training"]["main_eval_step"]):
             raise ValueError("Wrong full-training evaluation checkpoint")
         profiles = json.loads((OUT/"calibration/PROFILE.json").read_text())
-        slots = profiles["inference"][arm]["selected_slots"][str(E["checkpoint_context_limit"])]
+        from .main import evaluation_batches
+        measured = profiles["inference"][arm]
+        context = E["checkpoint_context_limit"]
+        if slots is None:
+            slots = measured["selected_slots"][str(context)]
+        if slots not in {b["batch_size"] for b in evaluation_batches(measured, context)}:
+            raise ValueError(f"Uncalibrated serving concurrency {slots} for {arm}")
     target = OUT/"eval"/arm/benchmark
     target.mkdir(parents=True,exist_ok=True)
+    incomplete_self_eval = arm != "G2_official" and not (target/"GENERATION_COMPLETE.json").exists()
+    if incomplete_self_eval:
+        finish_interrupted_cache(target/"replies.jsonl")
     started = time.monotonic()
     checkout = subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
     lock = threading.Lock()
@@ -211,6 +280,8 @@ def generate(benchmark, arm="G2_official"):
     official.urllib = SimpleNamespace(request=SimpleNamespace(Request=urllib.request.Request, urlopen=observed_open))
     with serving(checkpoint,custom=arm not in ("G0","G2_official"),slot_limit=slots) as urls:
         servers = official.Servers.connect(urls, target/"replies.jsonl", E["seed"])
+        if incomplete_self_eval:
+            restore_response_lengths(target/"lengths.jsonl", servers.saved)
         entry = config["benchmarks"][benchmark]
         if "evalplus" in entry:
             problems = [json.loads(line) for line in Path(entry["problems"]).read_text().splitlines()]
@@ -229,7 +300,7 @@ def generate(benchmark, arm="G2_official"):
             result = dict(stage="scored", scores=scores[benchmark])
     save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark,
          seconds=time.monotonic()-started, official_revision=E["upstream_revision"],
-         checkout=checkout,
+         checkout=checkout, max_running_requests_override=slots,
          **result))
 
 
@@ -238,12 +309,13 @@ if __name__ == "__main__":
     cli.add_argument("action", choices=["official-smoke","official-boundary-smoke","generate"])
     cli.add_argument("--benchmark", choices=E["samples"])
     cli.add_argument("--arm", choices=P["arms"], default="G2_official")
+    cli.add_argument("--slots", type=int, help="Measured per-GPU concurrency for a self-trained checkpoint")
     args = cli.parse_args()
     if args.action == "official-smoke":
         official_smoke()
     elif args.action == "official-boundary-smoke":
         official_boundary_smoke()
     elif args.benchmark:
-        generate(args.benchmark,args.arm)
+        generate(args.benchmark,args.arm,args.slots)
     else:
         cli.error("--benchmark is required for generation")
