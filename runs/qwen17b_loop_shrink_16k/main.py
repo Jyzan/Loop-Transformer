@@ -30,7 +30,7 @@ def main():
     prepare.add_argument("--workers", type=int, required=True)
     smoke = commands.add_parser("submit-smoke")
     smoke.add_argument("--gpus", type=int, nargs="+", required=True)
-    for name in ("submit-calibration", "submit-g2-smoke", "submit-g2"):
+    for name in ("submit-calibration", "submit-inference-calibration", "submit-g2-smoke", "submit-g2"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("progress")
     args = parser.parse_args()
@@ -75,6 +75,10 @@ def main():
                        "--nproc-per-node=2", "--module", "runs." + HERE.name + ".train",
                        "calibrate", "--arm", arm, "--micro", micro],
                        f"calibration/{arm}/mb{micro}/TRAIN_PROFILE.json", args.gpus, 2)
+    elif args.command == "submit-inference-calibration":
+        for arm in ("G3a", "G3b", "G1", "G0", "G2_official"):
+            submit("inference-profile." + arm, ["-m", "runs." + HERE.name + ".profile", "--arm", arm],
+                   f"calibration/{arm}/INFERENCE_PROFILE.json", args.gpus, 1)
     elif args.command == "submit-g2":
         for receipt, status in (("smoke/OFFICIAL_AUDIT.json", "APPROVED"),
                                 ("smoke/G2_official/EOS.json", "COMPLETE")):
