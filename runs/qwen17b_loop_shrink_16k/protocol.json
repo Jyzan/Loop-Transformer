@@ -1,0 +1,290 @@
+{
+  "experiment": "qwen17b_loop_shrink_16k",
+  "machine": "Vesta 8x NVIDIA H200",
+  "architecture_commit": "968b04b",
+  "base": {
+    "id": "Qwen/Qwen3-1.7B-Base",
+    "revision": "ea980cb0a6c2ae4b936e82123acc929f1cec04c1",
+    "num_hidden_layers": 28,
+    "hidden_size": 2048,
+    "intermediate_size": 6144,
+    "attention_heads": 16,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "rms_norm_eps": 0.000001,
+    "rope_theta": 1000000,
+    "qk_norm": true
+  },
+  "zero_based_inclusive_ranges": true,
+  "prelude": [
+    0,
+    6
+  ],
+  "coda": [
+    21,
+    27
+  ],
+  "arms": {
+    "G0": {
+      "core": [
+        [
+          7,
+          20
+        ]
+      ],
+      "layer_calls": 28,
+      "trainable_parameters": 1720574976
+    },
+    "G1": {
+      "core": [
+        [
+          7,
+          20
+        ],
+        [
+          7,
+          20
+        ],
+        [
+          7,
+          20
+        ]
+      ],
+      "layer_calls": 56,
+      "trainable_parameters": 1720574976,
+      "reentry": "previous core output"
+    },
+    "G2_official": {
+      "id": "oahzxl/LoopRes-Qwen3-1.7B",
+      "revision": "cf7ff6bf4b2687eaac31f0aa9b5a108712d4ec0e",
+      "trainable_parameters": 0,
+      "eval_only": true,
+      "core": [
+        [
+          7,
+          20
+        ],
+        [
+          7,
+          20
+        ],
+        [
+          7,
+          20
+        ]
+      ],
+      "layer_calls": 56,
+      "L": 3,
+      "B": 2,
+      "W": 1
+    },
+    "G3a": {
+      "core": [
+        [
+          7,
+          20
+        ],
+        [
+          10,
+          20
+        ],
+        [
+          13,
+          20
+        ]
+      ],
+      "layer_calls": 47,
+      "trainable_parameters": 1728967680,
+      "bridge": "first-pass anchor + W @ RMSNorm(previous core output)",
+      "weight_init": "zero"
+    },
+    "G3b": {
+      "core": [
+        [
+          7,
+          20
+        ],
+        [
+          10,
+          20
+        ],
+        [
+          13,
+          20
+        ]
+      ],
+      "layer_calls": 47,
+      "trainable_parameters": 1737356288,
+      "bridge": "W @ concat(first-pass anchor, RMSNorm(previous core output))",
+      "weight_init": "[I,0]"
+    }
+  },
+  "kv_cache": "independent per layer visit",
+  "training": {
+    "method": "full-parameter supervised fine-tuning",
+    "loss": "last exit only; sum assistant-token CE and divide by total labelled tokens across ranks and all microbatches of the optimizer step",
+    "layer_norm_and_bridge_norm_eps": 0.000001,
+    "seed": 42,
+    "steps": 12000,
+    "global_sequences_per_step": 16,
+    "sequence_length": 16384,
+    "global_packed_positions_per_step": 262144,
+    "total_packed_positions": 3145728000,
+    "packing_budget_includes_padding": true,
+    "report_separately": [
+      "packed_positions",
+      "nonpadding_tokens",
+      "supervised_tokens"
+    ],
+    "optimizer": "AdamW",
+    "betas": [
+      0.9,
+      0.95
+    ],
+    "eps": 1e-8,
+    "weight_decay": {
+      "matrices": 0.01,
+      "vectors_bias_and_norm": 0
+    },
+    "lr": {
+      "peak": 0.00003,
+      "min": 0.000003,
+      "warmup": "linear",
+      "warmup_steps": 360,
+      "decay": "cosine_with_min_lr",
+      "min_lr_rate": 0.1
+    },
+    "max_grad_norm": 1,
+    "precision": {
+      "compute": "bfloat16",
+      "optimizer_parameters_and_moments": "float32",
+      "distributed_gradient_reduction": "float32"
+    },
+    "activation_checkpointing": "non-reentrant",
+    "attention": "flash_attention_2 varlen",
+    "validation": {
+      "initial": true,
+      "every_steps": 1000,
+      "metrics": [
+        "assistant_token_nll",
+        "math_assistant_token_nll",
+        "code_assistant_token_nll"
+      ]
+    },
+    "full_checkpoints": [
+      4000,
+      8000,
+      12000
+    ],
+    "main_eval_step": 12000,
+    "microbatch_selection": "measure on H200; adjust accumulation to keep 16 global sequences"
+  },
+  "data": {
+    "id": "oahzxl/LoopRes-Qwen3-SFT",
+    "revision": "93c2c1b9dcd6e498804d0a13bcbb7c9532566401",
+    "file": "Qwen3-8B/train.jsonl",
+    "tokenizer": "models/LoopRes-Qwen3-1.7B",
+    "tokenizer_revision": "cf7ff6bf4b2687eaac31f0aa9b5a108712d4ec0e",
+    "chat_template": "published checkpoint; thinking mode",
+    "assistant_turn_end_id": 151645,
+    "template_suffix_ids": [
+      151645,
+      198
+    ],
+    "supervise": "official assistant continuation including terminator and template newline; mask user, system and padding",
+    "max_length": 16384,
+    "overlength": "drop complete conversation; never truncate",
+    "validation": {
+      "count": 1500,
+      "stratify": "domain",
+      "seed": 42,
+      "disjoint_from_training": true
+    },
+    "packing": "seeded shuffled whole documents; shared frozen pack order; cycle to exact budget",
+    "isolation": "FA2 cu_seqlens per conversation; position_ids restart at zero"
+  },
+  "evaluation": {
+    "upstream_revision": "3e94a59d648ebb54007cd8d7da10e1d3a539c715",
+    "official_first": "G2_official",
+    "server": "minisgl",
+    "scorer": "scripts/eval.py",
+    "seed": 0,
+    "do_sample": true,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "requested_max_new_tokens": 32768,
+    "context_and_generation_policy": "public minisgl; all five arms cap sampled output at min(requested_max_new_tokens, engine_max_seq_len - prompt_tokens)",
+    "checkpoint_context_limit": 32768,
+    "length_diagnostics": ["prompt_tokens", "requested_max_new_tokens", "effective_max_new_tokens", "gen_tokens", "hit_eos", "hit_effective_cap", "hit_32k_trunc"],
+    "thinking_and_answer_share_budget": true,
+    "eos_token_ids": [
+      151645,
+      151643
+    ],
+    "repetition_early_stop": false,
+    "samples": {
+      "math500": 1,
+      "olympiadbench": 1,
+      "amc23": 16,
+      "aime25": 16,
+      "aime26": 16,
+      "humaneval_plus": 4,
+      "mbpp_plus": 2
+    },
+    "seven_task_macro": "unweighted mean of five math scores and two EvalPlus Plus pass@1 scores",
+    "math_scoring": "upstream math_verify",
+    "code_scoring": "upstream EvalPlus; record both Base and Plus",
+    "gsm8k": "optional separate metric",
+    "reference_percent": {
+      "order": [
+        "aime25",
+        "aime26",
+        "amc23",
+        "olympiadbench",
+        "math500",
+        "humaneval_plus",
+        "mbpp_plus"
+      ],
+      "model_card": [
+        26.9,
+        21.7,
+        61.3,
+        53,
+        82.2,
+        71.2,
+        67.3
+      ],
+      "paper_table_1": [
+        27.9,
+        19.4,
+        64.7,
+        53.8,
+        84,
+        71.8,
+        68.9
+      ],
+      "model_card_macro": 54.8,
+      "paper_macro": 55.8
+    },
+    "formal_training_release": "user review after actual G2 reconciliation and all H200 preflight receipts"
+  },
+  "provenance": {
+    "paper": "https://arxiv.org/html/2611.31094v1",
+    "paper_training_table": "A.4 Table 7",
+    "paper_evaluation_table": "A.5 Table 8",
+    "checkpoint_card": "https://huggingface.co/oahzxl/LoopRes-Qwen3-1.7B/blob/cf7ff6bf4b2687eaac31f0aa9b5a108712d4ec0e/README.md",
+    "repository": "https://github.com/NUS-HPC-AI-Lab/LoopRes/tree/3e94a59d648ebb54007cd8d7da10e1d3a539c715",
+    "optimizer_precision": "scripts/train.py builds FP32 optimizer parameters; BF16 forward and FP32 reduction via MixedPrecisionPolicy",
+    "adam_eps": "torch.optim.AdamW default; scripts/train.py supplies no eps",
+    "data_source_decision": "Qwen3-8B per paper section 3.1 and the checkpoint card; approved in place of unpublished training config.yaml",
+    "project_settings": [
+      "1500-example stratified validation",
+      "fixed-width 16K packing with exact 192000-pack budget",
+      "four self-trained architectures",
+      "validation every 1000 steps",
+      "8xH200 resource allocation"
+    ],
+    "published_minisgl_limit": "engine.max_seq_len <= config.max_position_embeddings (32768); scheduler caps max_tokens at engine.max_seq_len - prompt_tokens"
+  }
+}
