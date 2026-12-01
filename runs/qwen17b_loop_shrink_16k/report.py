@@ -146,10 +146,14 @@ def reconcile_official():
     entry = P["evaluation"]
     base = OUT / "eval/G2_official"
     code = read_status("eval/G2_official/CODE_SCORES.json")
-    if code["mode"] != "benchmark" or code["official_revision"] != entry["upstream_revision"]:
+    if (code["mode"] != "benchmark" or code.get("arm","G2_official") != "G2_official"
+            or code["official_revision"] != entry["upstream_revision"]):
         raise ValueError("Missing full official-revision EvalPlus results")
+    code_items = json.loads((base/"CODE_ITEMS.json").read_text())
     reference = entry["reference_percent"]
     results = {}
+    bootstrap = np.random.default_rng(42)
+    macro_draws = np.zeros(10000)
     for i,name in enumerate(reference["order"]):
         stage = read_status(f"eval/G2_official/{name}/GENERATION_COMPLETE.json")
         if name in code["results"]:
@@ -159,11 +163,33 @@ def reconcile_official():
             extra = {"base_percent":100*score["pass_at_1,base"]}
             if stage["requests"] != score["submitted_requests"] or stage["problems"] != problems:
                 raise ValueError(f"EvalPlus export and offline scorer disagree for {name}")
+            items = list(item["plus"] for item in code_items[name].values())
         else:
             score = stage["scores"]
             problems = score["documents"]
             fraction = score["math_verify,none"]
             extra = {}
+            items = {}
+            with (base/name/(name+".jsonl")).open() as source:
+                for line in source:
+                    row = json.loads(line)
+                    if row["filter"] != "none":
+                        continue
+                    item = row["doc_id"]
+                    if item in items:
+                        raise ValueError(f"Repeated benchmark item in {name}: {item}")
+                    items[item] = row["math_verify"]
+            items = list(items.values())
+        per_item = np.asarray(items, dtype=float)
+        if (len(per_item) != problems or not np.all((0 <= per_item) & (per_item <= 1))
+                or not math.isclose(per_item.mean(),fraction,abs_tol=1e-12)):
+            raise ValueError(f"Per-question scores do not reproduce the official {name} score")
+        draws = np.empty_like(macro_draws)
+        for chunk in np.array_split(draws, 50):
+            picked = bootstrap.integers(0,problems,size=(len(chunk),problems))
+            chunk[:] = 100*per_item[picked].mean(axis=1)
+        macro_draws += draws/len(reference["order"])
+        extra["question_bootstrap_95_percent"] = np.quantile(draws,[0.025,0.975]).tolist()
         with (base/name/"lengths.jsonl").open() as source:
             lengths = {}
             for line in source:
@@ -197,6 +223,10 @@ def reconcile_official():
                   scorer_revision=entry["upstream_revision"],seed=entry["seed"],benchmarks=results,
                   seven_macro_percent=macro,delta_card_pp=macro-reference["model_card_macro"],
                   delta_paper_pp=macro-reference["paper_macro"],requests=total,truncated=truncated,
+                  seven_macro_question_bootstrap_95_percent=np.quantile(macro_draws,[0.025,0.975]).tolist(),
+                  uncertainty=dict(unit="whole question with all its replies", draws=10000, seed=42,
+                      stratify="benchmark", method="percentile", target="question composition",
+                      reference_comparison="published aggregates only; paired reference uncertainty unavailable"),
                   truncated_fraction=truncated/total,nominal_generation_cap=entry["requested_max_new_tokens"],
                   effective_generation_cap="32768 - prompt tokens",training_release="requires user review")
     write_json(base/"G2_RECONCILIATION.json",report)
