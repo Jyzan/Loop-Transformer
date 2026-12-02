@@ -90,6 +90,8 @@ def main():
                    official_revision=revision, results=results)
     if export:
         receipt["arm"] = export["arm"]
+        if "step" in export:
+            receipt["step"] = export["step"]
     target = args.out / ("SCORER_SMOKE.json" if args.smoke else "CODE_SCORES.json")
     if not args.smoke:
         by_problem = args.out/"CODE_ITEMS.json"

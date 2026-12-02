@@ -80,6 +80,8 @@ def main():
                  "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("submit-preflight-report")
+    commands.add_parser("schedule-eval").add_argument("--gpus",type=int,nargs="+",required=True)
+    commands.add_parser("confirm-tier1")
     exports = commands.add_parser("submit-code-export")
     exports.add_argument("--arm",choices=("G0","G1","G2_official","G3a","G3b"),required=True)
     commands.add_parser("progress")
@@ -164,6 +166,13 @@ def main():
                    "--benchmark", benchmark], f"eval/G2_official/{benchmark}/GENERATION_COMPLETE.json",
                    args.gpus, 1)
         code_export("G2_official",[jobs["humaneval_plus"],jobs["mbpp_plus"]])
+    elif args.command in ("schedule-eval","confirm-tier1"):
+        sys.path.insert(0,str(ROOT))
+        from runs.qwen17b_loop_shrink_16k import tiers
+        if args.command == "schedule-eval":
+            tiers.install(args.gpus)
+        else:
+            tiers.confirm()
     elif args.command in ("submit-workers","submit"):
         release = ROOT/OUT/"TRAINING_RELEASE.json"
         approval = json.loads(release.read_text()) if release.exists() else {}
@@ -180,25 +189,20 @@ def main():
                 parser.error("Incomplete preflight or reconciliation: " + rel)
         if len(set(args.gpus)) < 2:
             parser.error("The measured training configuration uses two GPUs per group")
-        evaluation = json.loads((HERE/"protocol.json").read_text())["evaluation"]
-        workers = {}
         for arm in ("G3a","G3b","G0","G1"):
             micro = receipts["calibration/PROFILE.json"]["training"][arm]["selected_microbatch"]
-            workers[arm] = submit("train."+arm,["-m","torch.distributed.run","--standalone",
+            submit("train."+arm,["-m","torch.distributed.run","--standalone",
                   "--nproc-per-node=2","--module","runs."+HERE.name+".train","train","--arm",arm,"--micro", micro],
                   f"runs/{arm}/TRAIN_COMPLETE.json",args.gpus,2,after=after_g2)
         if args.command == "submit":
-            for arm, worker in workers.items():
-                jobs = {}
-                options = evaluation_batches(receipts["calibration/PROFILE.json"]["inference"][arm],
-                                             evaluation["checkpoint_context_limit"])
-                for benchmark in evaluation["samples"]:
-                    jobs[benchmark] = submit(f"evaluate.{arm}.{benchmark}",["-m","runs."+HERE.name+".eval","generate",
-                           "--arm",arm,"--benchmark",benchmark,"--slots","{batch_size}"],
-                           f"eval/{arm}/{benchmark}/GENERATION_COMPLETE.json", args.gpus,1,
-                           after=(worker,),batch_profiles=options)
-                code_export(arm,[jobs["humaneval_plus"],jobs["mbpp_plus"]])
+            sys.path.insert(0,str(ROOT))
+            from runs.qwen17b_loop_shrink_16k.tiers import install
+            install(args.gpus)
     else:
+        for receipt in sorted((ROOT/OUT/"eval").glob("**/TIER1.json")):
+            row = json.loads(receipt.read_text())
+            if row.get("status") == "COMPLETE":
+                print(f"Tier 1 {row['arm']} step {row['step']}: {row['percent']}",flush=True)
         result = subprocess.check_output([sys.executable, str(ROOT / "scripts/queue.py"), "list"], cwd=ROOT)
         for job in json.loads(result)["jobs"]:
             if job["spec"]["name"].startswith(HERE.name + "."):

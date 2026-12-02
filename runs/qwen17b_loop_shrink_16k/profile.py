@@ -8,39 +8,10 @@ import time
 
 import numpy as np
 import torch
-from safetensors.torch import save_file
 
 from . import serving
-from .models import Bridge
-from .smoke import OUT, P, ROOT, write_json
-
-
-def serving_layout(arm, dest, *, initial):
-    base = ROOT / "models/Qwen3-1.7B-Base"
-    official = ROOT / P["data"]["tokenizer"]
-    if arm == "G2_official":
-        return official
-    cfg = json.loads((base/"config.json").read_text())
-    cfg["max_position_embeddings"] = P["evaluation"]["checkpoint_context_limit"]
-    cfg["num_hidden_layers"] = P["arms"][arm]["layer_calls"]
-    if arm != "G0":
-        cfg["architectures"] = [f"LoopShrink{arm}ForCausalLM"]
-    (dest/"config.json").write_text(json.dumps(cfg))
-    for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja",
-                 "vocab.json", "merges.txt", "added_tokens.json", "special_tokens_map.json",
-                 "generation_config.json"):
-        if (official/name).exists():
-            (dest/name).symlink_to(official/name)
-    if initial:
-        for source in base.glob("*.safetensors"):
-            (dest/source.name).symlink_to(source)
-    if initial and arm in ("G3a", "G3b"):
-        state = {}
-        for start, _ in P["arms"][arm]["core"][1:]:
-            bridge = Bridge(arm, cfg["hidden_size"], device="cpu", dtype=torch.bfloat16)
-            state.update({f"bridges.{start}.{k}": v for k,v in bridge.state_dict().items()})
-        save_file(state, dest/"bridges.safetensors")
-    return dest
+from .checkpoints import serving_layout
+from .smoke import OUT, P, write_json
 
 
 @torch.inference_mode()

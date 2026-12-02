@@ -221,7 +221,15 @@ def official_boundary_smoke():
     save(OUT/"smoke/G2_official/LENGTH_STOP.json",dict(status="COMPLETE",trials=rows))
 
 
-def generate(benchmark, arm="G2_official", slots=None):
+def generate(benchmark, arm="G2_official", slots=None, step=None):
+    from .checkpoints import FINAL, TIER2, check_benchmark, eval_path
+    if arm != "G2_official" and step is None:
+        step = FINAL
+    check_benchmark(arm, step, benchmark)
+    if arm != "G2_official" and benchmark in TIER2:
+        approval = json.loads((OUT/"tiered/TIER1_CONFIRMED.json").read_text())
+        if (approval.get("status"),approval.get("step")) != ("COMPLETE",FINAL):
+            raise ValueError("Tier 2 requires the confirmed final Tier 1 report")
     import yaml
     sys.path.insert(0, str(UP))
     from scripts import eval as official
@@ -232,10 +240,10 @@ def generate(benchmark, arm="G2_official", slots=None):
     if arm == "G2_official" and slots is not None:
         raise ValueError("The published G2 server uses its official concurrency settings")
     if arm != "G2_official":
-        checkpoint = OUT/"runs"/arm/"serving_12000"
+        checkpoint = OUT/"runs"/arm/f"serving_{step}"
         manifest = json.loads((checkpoint/"EXPORT.json").read_text())
-        if (manifest["arm"],manifest["step"]) != (arm,P["training"]["main_eval_step"]):
-            raise ValueError("Wrong full-training evaluation checkpoint")
+        if (manifest["arm"],manifest["step"]) != (arm,step):
+            raise ValueError("Serving checkpoint arm or step mismatch")
         profiles = json.loads((OUT/"calibration/PROFILE.json").read_text())
         from .main import evaluation_batches
         measured = profiles["inference"][arm]
@@ -244,7 +252,8 @@ def generate(benchmark, arm="G2_official", slots=None):
             slots = measured["selected_slots"][str(context)]
         if slots not in {b["batch_size"] for b in evaluation_batches(measured, context)}:
             raise ValueError(f"Uncalibrated serving concurrency {slots} for {arm}")
-    target = OUT/"eval"/arm/benchmark
+    parent = OUT/"eval"/arm if arm == "G2_official" else OUT/eval_path(arm, step)
+    target = parent/benchmark
     target.mkdir(parents=True,exist_ok=True)
     incomplete_self_eval = arm != "G2_official" and not (target/"GENERATION_COMPLETE.json").exists()
     if incomplete_self_eval:
@@ -300,7 +309,7 @@ def generate(benchmark, arm="G2_official", slots=None):
             result = dict(stage="scored", scores=scores[benchmark])
     save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark,
          seconds=time.monotonic()-started, official_revision=E["upstream_revision"],
-         checkout=checkout, max_running_requests_override=slots,
+         checkout=checkout, arm=arm, step=step, max_running_requests_override=slots,
          **result))
 
 
@@ -309,6 +318,7 @@ if __name__ == "__main__":
     cli.add_argument("action", choices=["official-smoke","official-boundary-smoke","generate"])
     cli.add_argument("--benchmark", choices=E["samples"])
     cli.add_argument("--arm", choices=P["arms"], default="G2_official")
+    cli.add_argument("--step", type=int, choices=P["training"]["full_checkpoints"])
     cli.add_argument("--slots", type=int, help="Measured per-GPU concurrency for a self-trained checkpoint")
     args = cli.parse_args()
     if args.action == "official-smoke":
@@ -316,6 +326,6 @@ if __name__ == "__main__":
     elif args.action == "official-boundary-smoke":
         official_boundary_smoke()
     elif args.benchmark:
-        generate(args.benchmark,args.arm,args.slots)
+        generate(args.benchmark,args.arm,args.slots,args.step)
     else:
         cli.error("--benchmark is required for generation")
