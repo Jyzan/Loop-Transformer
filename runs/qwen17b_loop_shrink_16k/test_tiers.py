@@ -2,14 +2,40 @@
 
 import copy
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from . import tiers
 from .checkpoints import ARMS, FINAL, STEPS, TIER1, TIER2, check_benchmark, eval_path
+from .score_exchange import REV, save_scores
+from scripts.common import write
 
 
 class TierScheduleTest(unittest.TestCase):
+    def test_checkpoint_scoring_receipts(self):
+        arm,step="G0",4000
+        sizes={"humaneval_plus":4,"mbpp_plus":2}
+        with TemporaryDirectory() as tmp, patch.object(tiers,"BASE",Path(tmp)):
+            folder=Path(tmp)/eval_path(arm,step)
+            ref={b:dict(problems=1,requests=sizes.get(b,1)) for b in TIER1}
+            write(Path(tmp)/"eval/G2_official/G2_RECONCILIATION.json",dict(benchmarks=ref))
+            write(folder/"CODE_EXPORT.json",dict(arm=arm,step=step,official_revision=REV,status="COMPLETE",benchmarks=ref))
+            stages=dict(arm=arm,step=step,official_revision=REV,status="COMPLETE")
+            for b in TIER1:
+                write(folder/b/"GENERATION_COMPLETE.json",dict(stages,benchmark=b,requests=sizes.get(b,1),
+                      scores={"math_verify,none":1}))
+            (folder/"math500/math500.jsonl").write_text('{"doc_id":0,"filter":"none","math_verify":1}\n')
+            scores=dict(stages,mode="benchmark",results={b:{"pass_at_1,plus":.5,"scored_problems":1,
+                        "submitted_requests":n} for b,n in sizes.items()})
+            response=dict(scores=scores,items={b:{"id":{"plus":.5}} for b in sizes})
+            with self.assertRaises(ValueError):
+                save_scores(folder,arm,8000,response)
+            save_scores(folder,arm,step,response)
+            result=tiers.results(arm,step,1)
+            self.assertEqual(result["percent"],dict(math500=100,humaneval_plus=50,mbpp_plus=50))
+
     def test_checkpoint_scope(self):
         for arm in ARMS:
             for step in STEPS:
