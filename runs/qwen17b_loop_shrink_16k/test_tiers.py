@@ -1,19 +1,69 @@
 """Regression coverage for mid-checkpoint isolation and live dependency migration."""
 
 import copy
-from contextlib import contextmanager
+import io
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from . import tiers
+from . import main, tiers
 from .checkpoints import ARMS, FINAL, STEPS, TIER1, TIER2, check_benchmark, eval_path
 from .score_exchange import REV, save_scores
-from scripts.common import write
+from scripts.common import read, write
 
 
 class TierScheduleTest(unittest.TestCase):
+    def test_seven_table_keeps_base_scores_out_of_macro(self):
+        percentages = {b: 25.0 if b in TIER1[1:] else 100.0 for b in TIER1 + TIER2}
+        macro = sum(percentages.values()) / len(percentages)
+        scores = {b: {"pass_at_1,base": .75, "pass_at_1,plus": .25} for b in TIER1[1:]}
+        with TemporaryDirectory() as tmp, patch.object(tiers, "BASE", Path(tmp)), redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            for arm in ARMS:
+                folder = root / eval_path(arm, FINAL)
+                write(folder / "SEVEN.json", dict(status="COMPLETE", arm=arm, step=FINAL,
+                                                  percent=percentages, macro_percent=macro))
+                write(folder / "CODE_SCORES.json", dict(status="COMPLETE", mode="benchmark", arm=arm,
+                      step=FINAL, official_revision=REV, results=scores))
+            g2 = root / "eval/G2_official"
+            write(g2 / "G2_RECONCILIATION.json", dict(benchmarks={b: {"percent": v} for b,v in percentages.items()}))
+            write(g2 / "CODE_SCORES.json", dict(status="COMPLETE", mode="benchmark", arm="G2_official",
+                                                official_revision=REV, results=scores))
+            tiers.table(FINAL, 2)
+            output = root / "tiered" / f"step_{FINAL}" / "SEVEN.json"
+            report = read(output)
+            self.assertEqual([row["macro_percent"] for row in report["groups"]], [macro]*len(ARMS))
+            self.assertEqual(report["G2_official"], percentages)
+            self.assertEqual(set(report["code_pass_at_1_percent"]), set(ARMS) | {"G2_official"})
+            self.assertEqual(report["code_pass_at_1_percent"]["G2_official"]["humaneval_plus"],
+                             {"base": 75, "plus": 25})
+            self.assertIn("HumanEval Base | HumanEval Plus | MBPP Base | MBPP Plus",
+                          output.with_suffix(".md").read_text(encoding="utf8"))
+            stale = read(g2 / "CODE_SCORES.json")
+            stale["results"]["mbpp_plus"]["pass_at_1,plus"] = .5
+            write(g2 / "CODE_SCORES.json", stale)
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                tiers.table(FINAL, 2)
+
+    def test_fresh_official_quality_waits_for_all_seven_generations(self):
+        with TemporaryDirectory() as tmp, patch.object(main, "ROOT", Path(tmp)), \
+                patch("sys.argv", ["main.py", "submit-g2", "--gpus", "0"]), \
+                patch.object(main, "submit", side_effect=lambda name, *args, **kwargs: name) as submit:
+            root = Path(tmp)/main.OUT/"smoke"
+            write(root/"OFFICIAL_AUDIT.json", {"status": "APPROVED"})
+            write(root/"G2_official/EOS.json", {"status": "COMPLETE"})
+            main.main()
+            calls = {c.args[0]: c for c in submit.call_args_list}
+            for b in TIER1 + TIER2:
+                self.assertEqual(calls["official."+b].kwargs["after"], ["prompt-manifest"])
+            quality = calls["quality.seven.G2_official"]
+            self.assertEqual(set(quality.kwargs["after"]), {"official."+b for b in TIER1 + TIER2})
+            self.assertEqual(quality.args[1][-4:], ["--arm","G2_official","--tier","seven"])
+            self.assertEqual(quality.args[2], "eval/G2_official/QUALITY_SEVEN.json")
+            self.assertEqual(len(quality.args), 3)
+
     def test_checkpoint_scoring_receipts(self):
         arm,step="G0",4000
         sizes={"humaneval_plus":4,"mbpp_plus":2}

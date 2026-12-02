@@ -171,6 +171,9 @@ def main():
                    "--benchmark", benchmark], f"eval/G2_official/{benchmark}/GENERATION_COMPLETE.json",
                    args.gpus, 1, after=[prompt_job])
         code_export("G2_official",[jobs["humaneval_plus"],jobs["mbpp_plus"]])
+        submit("quality.seven.G2_official",["-m","runs."+HERE.name+".generation_quality",
+               "--arm","G2_official","--tier","seven"],"eval/G2_official/QUALITY_SEVEN.json",
+               after=jobs.values())
     elif args.command in ("schedule-eval","confirm-tier1"):
         sys.path.insert(0,str(ROOT))
         from runs.qwen17b_loop_shrink_16k import tiers

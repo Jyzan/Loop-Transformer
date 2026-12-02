@@ -177,8 +177,29 @@ def table(step,tier):
     values=[[r["arm"],*(f"{r['percent'][b]:.2f}" for b in names),f"{r['macro_percent']:.2f}"] for r in rows]
     values.append(["G2 官方权重",*(f"{g2[b]:.2f}" for b in names),f"{sum(g2.values())/len(g2):.2f}"])
     lines=["| "+" | ".join(row)+" |" for row in [labels,["---"]*len(labels),*values]]
+    lines.extend(["", "### EvalPlus Base 与 Plus 的 pass@1（%）", "",
+                  "| 组别 | HumanEval Base | HumanEval Plus | MBPP Base | MBPP Plus |",
+                  "| --- | ---: | ---: | ---: | ---: |"])
+    code_tests = {}
+    primary = {row["arm"]: row["percent"] for row in rows}
+    primary["G2_official"] = g2
+    for arm in (*ARMS, "G2_official"):
+        rel = Path("eval/G2_official") if arm == "G2_official" else eval_path(arm, step)
+        code = read(BASE/rel/"CODE_SCORES.json")
+        expected_step = None if arm == "G2_official" else step
+        if ((code["status"], code["mode"], code["arm"], code.get("step"), code["official_revision"])
+                != ("COMPLETE", "benchmark", arm, expected_step, PROTOCOL["evaluation"]["upstream_revision"])):
+            raise ValueError(f"Code scores do not match the checkpoint for {arm}")
+        code_tests[arm] = {b:{level:100*code["results"][b]["pass_at_1,"+level] for level in ("base","plus")}
+                           for b in TIER1[1:]}
+        if any(not math.isclose(code_tests[arm][b]["plus"], primary[arm][b], abs_tol=1e-10)
+               for b in TIER1[1:]):
+            raise ValueError(f"EvalPlus supplementary and primary results disagree for {arm}")
+        cells = [f"{code_tests[arm][b][level]:.2f}" for b in TIER1[1:] for level in ("base","plus")]
+        lines.append("| "+" | ".join([arm,*cells])+" |")
     (dest/(filename+".md")).write_text(f"# Qwen3-1.7B · step {step} · {filename}\n\n"+"\n".join(lines)+"\n",encoding="utf8")
-    write(dest/(filename+".json"),dict(status="COMPLETE",step=step,tier=tier,groups=rows,G2_official=g2,utc=utc()))
+    write(dest/(filename+".json"),dict(status="COMPLETE",step=step,tier=tier,groups=rows,G2_official=g2,
+                                      code_pass_at_1_percent=code_tests,utc=utc()))
     print("\n".join(lines),flush=True)
 
 
