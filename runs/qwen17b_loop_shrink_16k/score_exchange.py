@@ -19,7 +19,11 @@ REV=PROTOCOL["evaluation"]["upstream_revision"]
 
 
 def open_editor(path):
-    result=subprocess.run(["code-server","--reuse-window",str(path)],timeout=30,check=False)
+    try:
+        result=subprocess.run(["code-server","--reuse-window",str(path)],timeout=30,check=False)
+    except (subprocess.TimeoutExpired,OSError) as exc:
+        print(f"Editor notification deferred: {exc}",flush=True)
+        return
     if result.returncode:
         print(f"Editor open returned {result.returncode}: {path}",flush=True)
 

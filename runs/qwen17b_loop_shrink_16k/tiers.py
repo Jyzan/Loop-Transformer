@@ -74,6 +74,19 @@ def install(gpus):
                     rel/b/"GENERATION_COMPLETE.json",[training[arm]["id"],gate],-10,batches) for b in TIER2]
             final_reports.append(ensure("seven."+arm,"tiers",["report",arm,FINAL,2],rel/"SEVEN.json",ids))
         ensure("seven.table","tiers",["table",FINAL,2],Path("tiered")/f"step_{FINAL}/SEVEN.json",final_reports)
+        snapshot = {}
+        for step in STEPS:
+            snapshot[str(step)] = {}
+            for arm in ARMS:
+                label = arm if step == FINAL else f"{arm}.step_{step}"
+                group = {}
+                for bench in TIER1 + (TIER2 if step == FINAL else ()):
+                    j = names[HERE.name+f".evaluate.{label}.{bench}"]
+                    group[bench] = dict(job=j["id"], priority=j["spec"]["priority"], after=j["spec"]["after"])
+                snapshot[str(step)][arm] = group
+    write(BASE/"tiered/SCHEDULE.json",dict(status="COMPLETE",utc=utc(),checkpoints=snapshot,
+          train_jobs={a:j["id"] for a,j in training.items()},tier1_tables=compare,
+          final_tier2_gate=gate,confirmation=APPROVAL.as_posix()))
     print(f"Tier 1: {len(STEPS)*len(ARMS)*len(TIER1)} GPU jobs. Tier 2: {len(ARMS)*len(TIER2)} final jobs behind {gate}.")
 
 

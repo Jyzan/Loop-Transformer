@@ -60,7 +60,7 @@ class TierScheduleTest(unittest.TestCase):
         profile={"status":"COMPLETE","inference":{a:{"selected_slots":{"32768":2},"trials":[{
             "context":32768,"preemptions":0,"slots":2,"peak_reserved_mib":100,
             "generated_tokens_per_wall_second":8,"decode_steps":4}]} for a in ARMS}}
-        with patch.object(q,"state",transaction),patch.object(tiers,"read",return_value=profile):
+        with TemporaryDirectory() as tmp,patch.object(tiers,"BASE",Path(tmp)),patch.object(q,"state",transaction),patch.object(tiers,"read",return_value=profile):
             tiers.install([0,1])
             owned={j["spec"]["name"].removeprefix(prefix):j for j in jobs}
             gate=owned["tier2.confirmation"]
