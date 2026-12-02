@@ -215,15 +215,31 @@ def build():
 
 def reconcile_g2():
     """Match every frozen request against the successful G2 client cache and length logs."""
+    g2 = OUT / "eval/G2_official"
+    reconciliation = g2 / "G2_RECONCILIATION.json"
+    official_run = None
+    if reconciliation.exists():
+        official_run = json.loads(reconciliation.read_text(encoding="utf-8"))
+        if (official_run["status"], official_run["arm"], official_run["checkpoint"],
+                official_run["scorer_revision"], official_run["seed"]) != (
+                "COMPLETE", "G2_official", P["arms"]["G2_official"]["revision"],
+                E["upstream_revision"], E["seed"]):
+            raise ValueError("Historical G2 reconciliation has a different checkpoint, evaluator or seed")
     stats = {}
     for name in PROBLEMS:
         rows = load_benchmark(name)
         expected = {(r["prompt_hash"], seed): r for r in rows for seed in r["sample_seeds"]}
-        folder = OUT / "eval/G2_official" / name
+        folder = g2 / name
         complete = json.loads((folder / "GENERATION_COMPLETE.json").read_text(encoding="utf-8"))
-        if (complete["status"], complete["arm"], complete["benchmark"], complete["official_revision"]) != (
+        if "arm" not in complete and official_run is None:
+            raise ValueError(f"Legacy {name} receipt needs the completed official G2 reconciliation")
+        if (complete["status"], complete.get("arm", "G2_official"), complete["benchmark"], complete["official_revision"]) != (
                 "COMPLETE", "G2_official", name, E["upstream_revision"]):
             raise ValueError(f"Unexpected G2 completion receipt for {name}")
+        if official_run is not None:
+            scored = official_run["benchmarks"][name]
+            if (scored["problems"], scored["samples"], scored["requests"]) != (len(rows), E["samples"][name], len(expected)):
+                raise ValueError(f"Incomplete scored G2 benchmark {name}")
 
         sizes = {}
         for r in json_rows(folder / "replies.jsonl"):
