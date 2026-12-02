@@ -3,10 +3,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from .eval import E, finish_interrupted_cache, length_diagnostics, restore_response_lengths
+from types import SimpleNamespace
+from .eval import E, bind_manifest, finish_interrupted_cache, length_diagnostics, restore_response_lengths
 
 
 class MinisglResponseTests(unittest.TestCase):
+    def test_frozen_prompts_cover_cached_and_new_requests(self):
+        ids = [11, 22]
+        row = {"prompt_token_ids":ids, "prompt_hash":"a", "sample_seeds":[7, 8]}
+        client = SimpleNamespace(saved={("a", 7):[3]}, generate=lambda prompts:prompts)
+        self.assertEqual(bind_manifest(client, [row]), {("a", 7), ("a", 8)})
+        self.assertIs(client.generate([[11, 22]])[0], ids)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            client.generate([[11, 33]])
+        with self.assertRaisesRegex(ValueError, "Cached reply"):
+            bind_manifest(SimpleNamespace(saved={("a", 10):[3]}), [row])
+
     def test_length_stop_with_overlapping_decode(self):
         cap = 32628
         prompt_length = E["checkpoint_context_limit"] - cap

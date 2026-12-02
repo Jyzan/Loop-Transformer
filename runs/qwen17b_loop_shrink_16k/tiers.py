@@ -63,6 +63,8 @@ def install(gpus):
                               rel/"CODE_EXPORT.json",ids[1:],110)
                 reports[step].append(ensure("tier1."+label,"tiers",["report",arm,step,1],
                     rel/"TIER1.json",[ids[0],export],110))
+                ensure("quality.tier1."+label,"generation_quality",["--arm",arm,"--step",step,"--tier","tier1"],
+                    rel/"QUALITY_TIER1.json",[reports[step][-1]])
         compare = {s:ensure(f"tier1.table.{s}","tiers",["table",s,1],
             Path("tiered")/f"step_{s}/TIER1.json",ids,110) for s,ids in reports.items()}
         gate=ensure("tier2.confirmation","tiers",["await-confirmation"],APPROVAL,[compare[FINAL]])
@@ -73,6 +75,8 @@ def install(gpus):
             ids=[ensure(f"evaluate.{arm}.{b}","eval",["generate","--arm",arm,"--benchmark",b,"--slots","{batch_size}"],
                     rel/b/"GENERATION_COMPLETE.json",[training[arm]["id"],gate],-10,batches) for b in TIER2]
             final_reports.append(ensure("seven."+arm,"tiers",["report",arm,FINAL,2],rel/"SEVEN.json",ids))
+            ensure("quality.seven."+arm,"generation_quality",["--arm",arm,"--step",FINAL,"--tier","seven"],
+                rel/"QUALITY_SEVEN.json",[final_reports[-1]])
         ensure("seven.table","tiers",["table",FINAL,2],Path("tiered")/f"step_{FINAL}/SEVEN.json",final_reports)
         snapshot = {}
         for step in STEPS:

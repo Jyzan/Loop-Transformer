@@ -80,13 +80,16 @@ def main():
                  "submit-workers", "submit"):
         commands.add_parser(name).add_argument("--gpus", type=int, nargs="+", required=True)
     commands.add_parser("submit-preflight-report")
+    commands.add_parser("prompt-manifest")
     commands.add_parser("schedule-eval").add_argument("--gpus",type=int,nargs="+",required=True)
     commands.add_parser("confirm-tier1")
     exports = commands.add_parser("submit-code-export")
     exports.add_argument("--arm",choices=("G0","G1","G2_official","G3a","G3b"),required=True)
     commands.add_parser("progress")
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "prompt-manifest":
+        subprocess.run([str(PYTHON), "-m", "runs."+HERE.name+".prompt_manifest"], cwd=ROOT, check=True)
+    elif args.command == "prepare":
         if args.workers < 1:
             parser.error("--workers must be positive")
         submit("prepare", [HERE / "prepare.py", "--workers", args.workers], "data/packed/COMPLETE.json")
@@ -160,11 +163,13 @@ def main():
             if not path.is_file() or json.loads(path.read_text())["status"] != status:
                 parser.error("Missing passing preflight receipt: " + receipt)
         protocol = json.loads((HERE/"protocol.json").read_text())
+        prompt_job = submit("prompt-manifest", ["-m","runs."+HERE.name+".prompt_manifest"],
+                            "prompt_manifest/COMPLETE.json")
         jobs = {}
         for benchmark in protocol["evaluation"]["samples"]:
             jobs[benchmark] = submit("official." + benchmark, ["-m", "runs." + HERE.name + ".eval", "generate",
                    "--benchmark", benchmark], f"eval/G2_official/{benchmark}/GENERATION_COMPLETE.json",
-                   args.gpus, 1)
+                   args.gpus, 1, after=[prompt_job])
         code_export("G2_official",[jobs["humaneval_plus"],jobs["mbpp_plus"]])
     elif args.command in ("schedule-eval","confirm-tier1"):
         sys.path.insert(0,str(ROOT))

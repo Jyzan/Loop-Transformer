@@ -168,6 +168,16 @@ def load_benchmark(benchmark):
     return rows
 
 
+def has_prompt(arguments, text):
+    if isinstance(arguments, str):
+        return arguments == text
+    if isinstance(arguments, dict):
+        arguments = arguments.values()
+    elif not isinstance(arguments, (list, tuple)):
+        return False
+    return any(has_prompt(arg, text) for arg in arguments)
+
+
 def build():
     import yaml
     sys.path.insert(0, str(UP))
@@ -240,6 +250,21 @@ def reconcile_g2():
             scored = official_run["benchmarks"][name]
             if (scored["problems"], scored["samples"], scored["requests"]) != (len(rows), E["samples"][name], len(expected)):
                 raise ValueError(f"Incomplete scored G2 benchmark {name}")
+        by_problem = {r["problem_id"]: r for r in rows}
+        historical = Counter()
+        for record in json_rows(folder / (name + ".jsonl")):
+            if name in ("humaneval_plus", "mbpp_plus"):
+                problem = record["task_id"]
+            else:
+                if record["filter"] != "none":
+                    continue
+                problem = record["doc_id"]
+                if not has_prompt(record["arguments"], by_problem[problem]["prompt_text"]):
+                    raise ValueError(f"G2 harness arguments disagree with the manifest for {name}/{problem}")
+            historical[problem] += 1
+        expected_repeats = E["samples"][name] if name in ("humaneval_plus", "mbpp_plus") else 1
+        if historical != Counter({problem: expected_repeats for problem in by_problem}):
+            raise ValueError(f"Historical scored problem IDs or repeats for {name} differ from the manifest")
 
         sizes = {}
         for r in json_rows(folder / "replies.jsonl"):

@@ -221,11 +221,34 @@ def official_boundary_smoke():
     save(OUT/"smoke/G2_official/LENGTH_STOP.json",dict(status="COMPLETE",trials=rows))
 
 
+def bind_manifest(serving_client, rows):
+    """Send the frozen token sequences through the official client's cache and sampler."""
+    frozen = {tuple(row["prompt_token_ids"]): row["prompt_token_ids"] for row in rows}
+    expected = {(row["prompt_hash"], seed) for row in rows for seed in row["sample_seeds"]}
+    if len(expected) != sum(len(row["sample_seeds"]) for row in rows):
+        raise ValueError("Duplicate prompt and seed in the benchmark manifest")
+    if not serving_client.saved.keys() <= expected:
+        raise ValueError("Cached reply does not belong to this benchmark manifest")
+    generate = serving_client.generate
+
+    def generate_frozen(prompts):
+        try:
+            inputs = [frozen[tuple(prompt)] for prompt in prompts]
+        except KeyError:
+            raise ValueError("The official benchmark requested a prompt outside the frozen manifest") from None
+        return generate(inputs)
+
+    serving_client.generate = generate_frozen
+    return expected
+
+
 def generate(benchmark, arm="G2_official", slots=None, step=None):
     from .checkpoints import FINAL, TIER2, check_benchmark, eval_path
+    from .prompt_manifest import load_benchmark
     if arm != "G2_official" and step is None:
         step = FINAL
     check_benchmark(arm, step, benchmark)
+    rows = load_benchmark(benchmark)
     if arm != "G2_official" and benchmark in TIER2:
         approval = json.loads((OUT/"tiered/TIER1_CONFIRMED.json").read_text())
         if (approval.get("status"),approval.get("step")) != ("COMPLETE",FINAL):
@@ -274,12 +297,15 @@ def generate(benchmark, arm="G2_official", slots=None, step=None):
             raise
 
     def generate_response(request, *args, **kwargs):
+        sent = json.loads(request.data)
+        prompt = sent["input_ids"]
+        prompt_hash = hashlib.sha1(json.dumps(prompt).encode()).hexdigest()
+        if (prompt_hash, sent["seed"]) not in expected:
+            raise ValueError("Outgoing prompt and seed do not match the frozen manifest")
         with urllib.request.urlopen(request, *args, **kwargs) as response:
             raw = response.read()
-        sent = json.loads(request.data)
         ids = json.loads(raw)["token_ids"]
-        prompt = sent["input_ids"]
-        row = dict(prompt=hashlib.sha1(json.dumps(prompt).encode()).hexdigest(), seed=sent["seed"],
+        row = dict(prompt=prompt_hash, seed=sent["seed"],
                    **length_diagnostics(len(prompt), ids), has_close_think=151668 in ids,
                    has_boxed="\\boxed" in servers.tokenizer.decode(ids),
                    tail_1024_ends_in_repeat=ends_in_repeat(servers.tokenizer.decode(ids[-1024:])))
@@ -288,7 +314,9 @@ def generate(benchmark, arm="G2_official", slots=None, step=None):
         return io.BytesIO(raw)
     official.urllib = SimpleNamespace(request=SimpleNamespace(Request=urllib.request.Request, urlopen=observed_open))
     with serving(checkpoint,custom=arm not in ("G0","G2_official"),slot_limit=slots) as urls:
-        servers = official.Servers.connect(urls, target/"replies.jsonl", E["seed"])
+        tokenizer = official.load_tokenizer(str(MODEL))
+        servers = official.Servers(urls, tokenizer, target/"replies.jsonl", E["seed"])
+        expected = bind_manifest(servers, rows)
         if incomplete_self_eval:
             restore_response_lengths(target/"lengths.jsonl", servers.saved)
         entry = config["benchmarks"][benchmark]
@@ -307,7 +335,11 @@ def generate(benchmark, arm="G2_official", slots=None, step=None):
         else:
             scores = official.run(servers,config,[benchmark],target,E["seed"])
             result = dict(stage="scored", scores=scores[benchmark])
+        if set(servers.saved) != expected:
+            raise ValueError("Generated prompt and seed identities differ from the frozen benchmark")
     save(target/"GENERATION_COMPLETE.json", dict(status="COMPLETE",benchmark=benchmark,
+         prompt_manifest="prompt_manifest/manifest.jsonl", prompt_problems=len(rows),
+         prompt_requests=len(expected), tokenizer_revision=P["data"]["tokenizer_revision"],
          seconds=time.monotonic()-started, official_revision=E["upstream_revision"],
          checkout=checkout, arm=arm, step=step, max_running_requests_override=slots,
          **result))
