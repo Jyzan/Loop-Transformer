@@ -146,3 +146,25 @@ class TierScheduleTest(unittest.TestCase):
             once=copy.deepcopy(jobs)
             tiers.install([0,1])
             self.assertEqual(jobs,once)
+
+            failed = next(j for j in jobs if j["spec"]["name"] == prefix +
+                          "evaluate.G3a.step_8000.humaneval_plus")
+            export = next(j for j in jobs if j["spec"]["name"] == prefix + "export-code.G3a.step_8000")
+            failed.update(state="failed")
+            export.update(state="skipped")
+            failed_id, export_id = failed["id"], export["id"]
+            tiers.install([0,1], retry_after_training=True)
+            retried = [j for j in jobs if j.get("retry_after_training")]
+            self.assertEqual(len(retried), 1)
+            recovered = retried[0]
+            self.assertNotEqual(recovered["id"], failed_id)
+            self.assertEqual(recovered["spec"]["priority"], 0)
+            self.assertTrue({j["id"] for j in jobs if ".train." in j["spec"]["name"]} <=
+                            set(recovered["spec"]["after"]))
+            new_export = next(j for j in jobs if j["spec"]["name"] == export["spec"]["name"] and
+                              j["id"] != export_id)
+            self.assertIn(recovered["id"], new_export["spec"]["after"])
+            self.assertNotIn(failed_id, new_export["spec"]["after"])
+            once = copy.deepcopy(jobs)
+            tiers.install([0,1], retry_after_training=True)
+            self.assertEqual(jobs, once)

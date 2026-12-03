@@ -1,7 +1,7 @@
 """Official G2 serving, generation and mathematics scoring; export code for offline EvalPlus."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import gc
 import hashlib
 import io
@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -108,6 +109,36 @@ def restore_response_lengths(path, saved):
         temporary.replace(path)
 
 
+def find_serving_port(count):
+    # Upstream reserves the HTTP port and the immediately following worker port.
+    for _ in range(32):
+        with ExitStack() as sockets:
+            first = sockets.enter_context(socket.socket())
+            first.bind(("127.0.0.1", 0))
+            base = first.getsockname()[1]
+            if base + 2 * count > 65536:
+                continue
+            try:
+                for port in range(base + 1, base + 2 * count):
+                    probe = sockets.enter_context(socket.socket())
+                    probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return base
+    raise RuntimeError(f"No available range for {count} miniSGL servers")
+
+
+@contextmanager
+def serving_startup(count):
+    import fcntl
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    with (OUT / ".serving-startup.lock").open("a") as lock:
+        # Keep queue workers from reselecting a port between probing and server readiness.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield find_serving_port(count)
+
+
 @contextmanager
 def serving(checkpoint=MODEL, custom=False, slot_limit=None):
     import torch
@@ -117,53 +148,52 @@ def serving(checkpoint=MODEL, custom=False, slot_limit=None):
     devices = subprocess.check_output(["nvidia-smi","--query-gpu=uuid,index","--format=csv,noheader"],text=True)
     mapping = dict(line.replace(" ", "").split(",") for line in devices.splitlines())
     gpus = [int(mapping.get(g, g)) for g in visible]
-    # Separate queue workers have disjoint physical GPU allocations and port ranges.
-    start = 30080 + 32 * min(gpus)
-    urls = [f"http://127.0.0.1:{start+2*i}" for i in range(len(gpus))]
-    for url in urls:
-        import socket
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", int(url.rsplit(":",1)[1])))
-    if custom or slot_limit is not None:
-        if len(gpus) != 1:
-            raise ValueError("Each queue shard uses exactly one minisgl server")
-        sampling = {k:E[k] for k in ("temperature","top_p","top_k")}
-        sampling["max_tokens"] = E["requested_max_new_tokens"]
-        command = [sys.executable,"-u","-m","runs."+HERE.name+".serving","--model-path",str(checkpoint),
-                   "--port",str(start),"--sampling",json.dumps(sampling)]
-        if slot_limit is not None:
-            command += ["--max-running-requests",str(slot_limit)]
-        proc = subprocess.Popen(command,cwd=ROOT,start_new_session=True)
-    else:
-        proc = subprocess.Popen([sys.executable,"-u","-m","scripts.serve","--checkpoint",str(checkpoint),
-                                 "--gpus",*map(str,gpus),"--port",str(start)], cwd=UP, start_new_session=True)
+    use_custom_launcher = custom or slot_limit is not None
+    if use_custom_launcher and len(gpus) != 1:
+        raise ValueError("Each queue shard uses exactly one minisgl server")
+
+    proc = None
     try:
-        for url in urls:
-            while True:
-                if proc.poll() is not None:
-                    raise RuntimeError(f"Official server exited with code {proc.returncode}; see checkpoint server logs")
-                try:
-                    with urllib.request.urlopen(url+"/v1/models",timeout=3) as f:
-                        model_path = Path(json.load(f)["data"][0]["root"]).resolve()
-                    if model_path != checkpoint.resolve():
-                        raise ValueError(f"Unexpected served checkpoint {model_path}")
-                    break
-                except (urllib.error.URLError, TimeoutError):
-                    time.sleep(2)
+        with serving_startup(len(gpus)) as start:
+            urls = [f"http://127.0.0.1:{start+2*i}" for i in range(len(gpus))]
+            if use_custom_launcher:
+                sampling = {k:E[k] for k in ("temperature","top_p","top_k")}
+                sampling["max_tokens"] = E["requested_max_new_tokens"]
+                command = [sys.executable,"-u","-m","runs."+HERE.name+".serving","--model-path",str(checkpoint),
+                           "--port",str(start),"--sampling",json.dumps(sampling)]
+                if slot_limit is not None:
+                    command += ["--max-running-requests",str(slot_limit)]
+                proc = subprocess.Popen(command,cwd=ROOT,start_new_session=True)
+            else:
+                proc = subprocess.Popen([sys.executable,"-u","-m","scripts.serve","--checkpoint",str(checkpoint),
+                                         "--gpus",*map(str,gpus),"--port",str(start)], cwd=UP, start_new_session=True)
+            for url in urls:
+                while True:
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"Official server exited with code {proc.returncode}; see checkpoint server logs")
+                    try:
+                        with urllib.request.urlopen(url+"/v1/models",timeout=3) as f:
+                            model_path = Path(json.load(f)["data"][0]["root"]).resolve()
+                        if model_path != checkpoint.resolve():
+                            raise ValueError(f"Unexpected served checkpoint {model_path}")
+                        break
+                    except (urllib.error.URLError, TimeoutError):
+                        time.sleep(2)
         print("Official servers ready", urls, "GPUs", gpus, torch.cuda.get_device_name(0), flush=True)
         yield urls
     finally:
-        if custom or slot_limit is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        elif proc.poll() is None:
-            proc.send_signal(signal.SIGINT)
-        proc.wait()
+        if proc is not None:
+            if use_custom_launcher:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+            proc.wait()
 
 
 def eos_smoke(url, tokenizer):

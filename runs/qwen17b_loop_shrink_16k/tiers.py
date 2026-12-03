@@ -16,7 +16,7 @@ BASE = ROOT / OUT
 APPROVAL = Path("tiered/TIER1_CONFIRMED.json")
 
 
-def install(gpus):
+def install(gpus, *, retry_after_training=False):
     from scripts import queue as q
     profiles = read(BASE/"calibration/PROFILE.json")
     if profiles["status"] != "COMPLETE":
@@ -24,16 +24,31 @@ def install(gpus):
     if set(TIER1 + TIER2) != set(PROTOCOL["evaluation"]["samples"]):
         raise ValueError("Tier partition differs from the frozen benchmark list")
     with q.state(write=True) as jobs:
-        names = {j["spec"]["name"]:j for j in jobs if j["state"] not in ("failed","skipped")}
-        def ensure(name, module, args, receipt, after=(), priority=0, batches=None):
+        latest = {j["spec"]["name"]:j for j in jobs}
+        names = {name:j for name,j in latest.items() if j["state"] not in ("failed","skipped")}
+        training = {a:names[HERE.name+".train."+a] for a in ARMS}
+        training_ids = [j["id"] for j in training.values()]
+        retried = []
+
+        def ensure(name, module, args, receipt, after=(), priority=0, batches=None, tier1=False):
             name = HERE.name + "." + name
+            after = list(after)
+            job = names.get(name)
+            previous = latest.get(name)
+            retry = (retry_after_training and tier1 and job is None
+                     and previous is not None and previous["state"] == "failed")
+            if retry or (job is not None and job.get("retry_after_training")):
+                priority = 0
+                after = list(dict.fromkeys([*after, *training_ids]))
             spec = q.normalize(dict(name=name, argv=[str(PYTHON),"-u","-m",MODULE+"."+module,*map(str,args)],
-                complete=(OUT/receipt).as_posix(), cwd=".", after=list(after), priority=priority,
+                complete=(OUT/receipt).as_posix(), cwd=".", after=after, priority=priority,
                 gpu_count=int(batches is not None), gpu_indices=list(gpus) if batches else None,
                 batch_profiles=batches or [], max_retries=len(batches)-1 if batches else 0))
-            job = names.get(name)
             if job is None:
                 job = q.new_job(spec)
+                if retry:
+                    job["retry_after_training"] = True
+                    retried.append((name, previous["id"], job["id"]))
                 names[name]=job
                 jobs.append(job)
             elif job["spec"] != spec:
@@ -45,7 +60,6 @@ def install(gpus):
                 job["spec"]=spec
             return job["id"]
 
-        training = {a:names[HERE.name+".train."+a] for a in ARMS}
         reports = {s:[] for s in STEPS}
         for step in STEPS:
             for arm in ARMS:
@@ -58,7 +72,7 @@ def install(gpus):
                 batches=evaluation_batches(profiles["inference"][arm],PROTOCOL["evaluation"]["checkpoint_context_limit"])
                 ids = [ensure(f"evaluate.{label}.{b}","eval",
                          ["generate","--arm",arm,"--benchmark",b,"--slots","{batch_size}",*opts],
-                         rel/b/"GENERATION_COMPLETE.json",[cp],100 if final else 50,batches) for b in TIER1]
+                         rel/b/"GENERATION_COMPLETE.json",[cp],100 if final else 50,batches,tier1=True) for b in TIER1]
                 export=ensure("export-code."+label,"report",["export-code","--arm",arm,*opts],
                               rel/"CODE_EXPORT.json",ids[1:],110)
                 reports[step].append(ensure("tier1."+label,"tiers",["report",arm,step,1],
@@ -92,6 +106,9 @@ def install(gpus):
           train_jobs={a:j["id"] for a,j in training.items()},tier1_tables=compare,
           final_tier2_gate=gate,confirmation=APPROVAL.as_posix()))
     print(f"Tier 1: {len(STEPS)*len(ARMS)*len(TIER1)} GPU jobs. Tier 2: {len(ARMS)*len(TIER2)} final jobs behind {gate}.")
+    if retry_after_training:
+        for name, previous, current in retried:
+            print(f"Retry {name}: {previous} -> {current}")
 
 
 def checkpoint(arm,step,training):
@@ -225,12 +242,16 @@ if __name__=="__main__":
         sub.add_argument("step",type=int,choices=STEPS)
         sub.add_argument("tier",type=int,choices=(1,2))
     subs.add_parser("await-confirmation")
+    retry = subs.add_parser("retry-tier1")
+    retry.add_argument("--gpus", nargs="+", required=True, type=int)
     args=parser.parse_args()
     if args.action=="checkpoint":
         checkpoint(args.arm,args.step,args.training)
     elif args.action=="await-confirmation":
         while not (BASE/APPROVAL).is_file():
             time.sleep(20)
+    elif args.action=="retry-tier1":
+        install(args.gpus, retry_after_training=True)
     elif args.tier==2 and args.step!=FINAL:
         parser.error("Seven-task reports require the final checkpoint")
     elif args.action=="report":

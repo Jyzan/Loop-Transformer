@@ -1,13 +1,24 @@
 import json
+import socket
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from types import SimpleNamespace
-from .eval import E, bind_manifest, finish_interrupted_cache, length_diagnostics, restore_response_lengths
+from .eval import E, bind_manifest, find_serving_port, finish_interrupted_cache, length_diagnostics, restore_response_lengths
 
 
 class MinisglResponseTests(unittest.TestCase):
+    def test_http_and_worker_ports_are_available_for_each_server(self):
+        with ExitStack() as sockets:
+            base = find_serving_port(2)
+            for port in range(base, base + 4):
+                sock = sockets.enter_context(socket.socket())
+                sock.bind(("127.0.0.1", port))
+            alternate = find_serving_port(2)
+            self.assertFalse(set(range(base, base + 4)) & set(range(alternate, alternate + 4)))
+
     def test_frozen_prompts_cover_cached_and_new_requests(self):
         ids = [11, 22]
         row = {"prompt_token_ids":ids, "prompt_hash":"a", "sample_seeds":[7, 8]}
