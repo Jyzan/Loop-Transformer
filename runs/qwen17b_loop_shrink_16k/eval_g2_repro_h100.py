@@ -1,16 +1,17 @@
 """Run the Vesta Tier 1 evaluator for the H100-only LoopRes export."""
 
 import argparse
+from contextlib import nullcontext
+import json
 from pathlib import Path
 import time
 from unittest.mock import patch
 
-from train_g2_repro import ARM, E, LOCAL, OUT, PRECHECK, RUN, T, Packs, read, write_json
+from train_g2_repro import ARM, E, LOCAL, OUT, PRECHECK, ROOT, RUN, T, Packs, read, write_json
 
 import torch
 from runs.qwen17b_loop_shrink_16k import checkpoints
 from runs.qwen17b_loop_shrink_16k import eval as evaluation
-from runs.qwen17b_loop_shrink_16k import generation_quality, report, tiers
 from runs.qwen17b_loop_shrink_16k.main import evaluation_batches
 
 PRIVATE = LOCAL / "evaluation"
@@ -95,11 +96,42 @@ def generate(benchmark, step, slots):
         raise ValueError("The H100 preflight is incomplete")
     options = layout()
     batch = slots if slots is not None else max(options, key=lambda r: r["samples_per_second"])["batch_size"]
-    with patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)), patch.object(evaluation, "OUT", PRIVATE):
+    dataset = math500_from_receipt() if benchmark == "math500" else nullcontext()
+    with patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)), patch.object(evaluation, "OUT", PRIVATE), dataset:
         evaluation.generate(benchmark, arm=ARM, slots=batch, step=step)
 
 
+def math500_from_receipt():
+    import datasets
+
+    source = OUT / "eval/G2_official/math500"
+    receipt = read(source / "GENERATION_COMPLETE.json")
+    if (receipt["status"], receipt["official_revision"]) != ("COMPLETE", E["upstream_revision"]):
+        raise ValueError("Incomplete official MATH-500 benchmark receipt")
+    with (source / "math500.jsonl").open() as f:
+        rows = [r for r in map(json.loads, f) if r["filter"] == "none"]
+    rows.sort(key=lambda r: r["doc_id"])
+    if [r["doc_id"] for r in rows] != list(range(500)) or any(r["doc"].get("answer") is None for r in rows):
+        raise ValueError("Official MATH-500 question order or targets are missing")
+    test = datasets.Dataset.from_list([r["doc"] for r in rows])
+    original = datasets.load_dataset
+
+    def frozen(path, *args, **kwargs):
+        if path != "HuggingFaceH4/MATH-500":
+            return original(path, *args, **kwargs)
+        if kwargs.get("split") not in (None, "test"):
+            raise ValueError("The Vesta MATH-500 receipt covers only the full test split")
+        return datasets.DatasetDict(test=test) if kwargs.get("split") is None else test
+
+    return patch.object(datasets, "load_dataset", frozen)
+
+
 def collect(step):
+    import scripts
+
+    scripts.__path__.append(str(ROOT / "scripts"))
+    from runs.qwen17b_loop_shrink_16k import generation_quality, report, tiers
+
     with patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)):
         report.export_codes(ARM, step)
         generation_quality.report(ARM, step, checkpoints.TIER1)
