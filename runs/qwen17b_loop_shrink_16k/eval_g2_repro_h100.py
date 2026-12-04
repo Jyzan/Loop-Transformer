@@ -10,7 +10,7 @@ from unittest.mock import patch
 from train_g2_repro import ARM, E, LOCAL, OUT, PRECHECK, ROOT, RUN, T, Packs, read, write_json
 
 import torch
-from runs.qwen17b_loop_shrink_16k import checkpoints
+from runs.qwen17b_loop_shrink_16k import checkpoints, prompt_manifest
 from runs.qwen17b_loop_shrink_16k import eval as evaluation
 from runs.qwen17b_loop_shrink_16k.main import evaluation_batches
 
@@ -97,7 +97,9 @@ def generate(benchmark, step, slots):
     options = layout()
     batch = slots if slots is not None else max(options, key=lambda r: r["samples_per_second"])["batch_size"]
     dataset = math500_from_receipt() if benchmark == "math500" else nullcontext()
-    with patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)), patch.object(evaluation, "OUT", PRIVATE), dataset:
+    with (patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)),
+          patch.object(prompt_manifest, "DIRECTORY", OUT / "prompt_manifest"),
+          patch.object(evaluation, "OUT", PRIVATE), dataset):
         evaluation.generate(benchmark, arm=ARM, slots=batch, step=step)
 
 
@@ -132,7 +134,9 @@ def collect(step):
     scripts.__path__.append(str(ROOT / "scripts"))
     from runs.qwen17b_loop_shrink_16k import generation_quality, report, tiers
 
-    with patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)):
+    layers = read(PRECHECK)["profiles"][0]["model"]["layer_calls"]
+    with (patch.object(checkpoints, "ARMS", (*checkpoints.ARMS, ARM)),
+          patch.dict(generation_quality.PROTOCOL["arms"], {ARM: {"layer_calls": layers}})):
         report.export_codes(ARM, step)
         generation_quality.report(ARM, step, checkpoints.TIER1)
         dest = OUT / checkpoints.eval_path(ARM, step)
