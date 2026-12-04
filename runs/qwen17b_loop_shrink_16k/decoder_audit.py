@@ -153,7 +153,7 @@ def load_reference(arm, path):
     return model.cuda()
 
 
-def trace_minisgl(engine, prompts, caps, forced=None):
+def trace_minisgl(engine, prompts, caps, forced=None, *, observe=None, capture_forced_logits=False):
     """Capture the sampled logits and deliveries from the real cached scheduler."""
     import torch
     from minisgl.core import SamplingParams
@@ -171,7 +171,9 @@ def trace_minisgl(engine, prompts, caps, forced=None):
     def forward(batch, args):
         nonlocal batches
         batches = batch
-        return original_forward(batch, args)
+        if observe is None:
+            return original_forward(batch, args)
+        return observe(batch, lambda: original_forward(batch, args))
 
     def sample(logits, args):
         if forced is not None:
@@ -179,14 +181,16 @@ def trace_minisgl(engine, prompts, caps, forced=None):
         for i, req in enumerate(batches.reqs):
             if isinstance(req, ChunkedReq):
                 continue
+            step = len(rows[req.uid])
+            if forced is None or capture_forced_logits:
+                original = logits[i].detach().to(device="cpu", dtype=torch.float32, copy=True)
+            else:
+                original = None
             if forced is not None:
-                step = len(rows[req.uid])
                 if step < len(forced[req.uid]):
                     logits[i].fill_(torch.finfo(logits.dtype).min)
                     logits[i, forced[req.uid][step]] = 0
-                rows[req.uid].append(None)
-            else:
-                rows[req.uid].append(logits[i].detach().to(device="cpu", dtype=torch.float32, copy=True))
+            rows[req.uid].append(original)
             phases[req.uid].append(batches.phase)
         return original_sample(logits, args)
 
