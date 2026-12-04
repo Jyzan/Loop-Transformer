@@ -324,11 +324,11 @@ def compare(arm):
     if any(len(x) + STEPS > E["checkpoint_context_limit"] for x in prompts):
         raise ValueError("The prompts cannot fit the full decode check")
     with torch.inference_mode():
-        model = load_reference(arm, path)
         max_pages = 4 * (max(map(len, prompts)) + STEPS)
         engine = LLM(str(path), max_running_req=4, cuda_graph_bs=[1,2,4],
                      max_seq_len_override=E["checkpoint_context_limit"], num_page_override=max_pages)
         try:
+            model = load_reference(arm, path)
             if set(engine.stop_ids) != set(config["runtime_stop_ids"]):
                 raise ValueError("Runtime miniSGL stop IDs drifted from the configuration audit")
             recorded = trace_minisgl(engine, prompts, [STEPS]*len(prompts))
