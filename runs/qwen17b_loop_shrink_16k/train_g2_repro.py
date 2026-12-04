@@ -404,10 +404,12 @@ def final_receipt():
     if any(r["status"] != "COMPLETE" for r in [*candidates, serve]):
         raise ValueError("H100 preflight is incomplete")
     wall = chosen["steady_seconds_per_step"] * T["steps"] + 12 * val["seconds"]
+    inference = RUN / "H100_INFERENCE_PROFILE.json"
     write_json(PRECHECK, dict(status="COMPLETE", arm=ARM, world_size=8, selected_microbatch=chosen["microbatch"],
         selected_grad_accum=chosen["accumulation"], val_0=val, data=read(LOCAL / "DATA_IDENTITY.json"),
         upstream=git_head(UP), common_checkout=git_head(ROOT), script_sha256=sha(Path(__file__)),
         local_caches={k: str(p) for k, p in CACHE_PATHS.items()}, profiles=candidates, serving=serve,
+        inference_32k=read(inference) if inference.is_file() else None,
         training_elapsed_estimate_seconds=wall, estimate_excludes=["checkpoint writes", "Tier 1 evaluation", "queue"],
         utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
 
