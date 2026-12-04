@@ -89,6 +89,20 @@ def isolation(model, data):
                 max_second_document_logit_error=maximum, native_g0_hidden_error=native_difference)
 
 
+def validation_packs(data, indices, width):
+    """Keep the per-domain, ordered next-fit packs used by Val NLL."""
+    pack, used = [], 0
+    for index in indices:
+        length = int(data.offsets[index + 1] - data.offsets[index])
+        if pack and used + length > width:
+            yield pack, used
+            pack, used = [], 0
+        pack.append(index)
+        used += length
+    if pack:
+        yield pack, used
+
+
 @torch.inference_mode()
 def validation(model, data):
     width = P["training"]["sequence_length"]
@@ -100,18 +114,8 @@ def validation(model, data):
             batch = gpu_batch([docs], length)
             count = sum(d.assistant_stop - d.assistant_start for d in docs)
             return model(**batch, loss_reduction="sum").loss.item(), count
-        docs, used = [], 0
-        for index in indices:
-            doc = data.document(index)
-            if used + doc.input_ids.numel() > width:
-                loss, count = score(docs, used)
-                nll += loss
-                tokens += count
-                docs, used = [], 0
-            docs.append(doc)
-            used += doc.input_ids.numel()
-        if docs:
-            loss, count = score(docs, used)
+        for pack, length in validation_packs(data, indices, width):
+            loss, count = score([data.document(index) for index in pack], length)
             nll += loss
             tokens += count
         metrics[domain] = dict(rows=len(indices), assistant_tokens=tokens, nll_sum=nll, nll=nll/tokens)
