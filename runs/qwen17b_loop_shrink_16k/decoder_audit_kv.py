@@ -261,3 +261,40 @@ def run(engine, model, arm, samples, lengths):
               f"{len(layout)} K/V slots per request checked", flush=True)
     return dict(slot_map=mapping, columns=["max_abs", "mae", "cosine", "left_rms", "right_rms"],
                 decode_steps=DECODE, contexts=results)
+
+
+def prefill_tiling(engine, model, arm, samples):
+    length = LENGTHS[-1]
+    layout = expected_slots()
+    histories = historical_replays(arm, samples, length)
+    reports = []
+    old_budget = engine.prefill_budget
+    for sample, ids in histories:
+        chunked, chunked_probe = trace(engine, [ids], length)
+        engine.prefill_budget = length + DECODE
+        try:
+            single, single_probe = trace(engine, [ids], length)
+        finally:
+            engine.prefill_budget = old_budget
+        cache = None
+        steps = []
+        for step in range(DECODE + 1):
+            n = length + step
+            positions = sample_positions(n, length)
+            hf_logits, cache = audit.hf_step(model, ids[:n] if step == 0 else [ids[n-1]], cache)
+            hf = hf_snapshot(cache, positions, layout, n)
+            c, s = chunked_probe.snapshots[0, n], single_probe.snapshots[0, n]
+            c_logits, s_logits = chunked[0].logits[step], single[0].logits[step]
+            steps.append(dict(step=step, positions=positions,
+                chunked_vs_unchunked=tensor_metrics(c, s, layout),
+                hf_vs_chunked=tensor_metrics(hf, c, layout),
+                hf_vs_unchunked=tensor_metrics(hf, s, layout),
+                logits=dict(chunked_vs_unchunked=audit.logit_error(c_logits, s_logits),
+                            hf_vs_chunked=audit.logit_error(hf_logits, c_logits),
+                            hf_vs_unchunked=audit.logit_error(hf_logits, s_logits)),
+                top1=[int(x.argmax()) for x in (hf_logits, c_logits, s_logits)]))
+        reports.append(dict(problem=sample["problem_id"], chunked=chunked_probe.metadata(),
+                            unchunked=single_probe.metadata(), steps=steps))
+        print(f"{arm}: 30K chunked/unchunked replays completed for {sample['problem_id']}", flush=True)
+    return dict(context=length, original_prefill_budget=old_budget, control_prefill_budget=length + DECODE,
+                requests=reports)

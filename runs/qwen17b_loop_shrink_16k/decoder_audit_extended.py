@@ -101,11 +101,11 @@ def main():
     from . import decoder_audit_kv as kv
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("distribution", "kv"))
+    parser.add_argument("action", choices=("distribution", "kv", "tiling"))
     parser.add_argument("arm", choices=audit.ARMS)
     parser.add_argument("--lengths", nargs="+", type=int, choices=kv.LENGTHS, default=kv.LENGTHS)
     args = parser.parse_args()
-    if args.action == "kv" and args.arm == "G0":
+    if args.action != "distribution" and args.arm == "G0":
         parser.error("The per-round audit uses G3a or G3b")
     from . import serving
     from minisgl.llm import LLM
@@ -121,8 +121,9 @@ def main():
         raise ValueError("The miniSGL revision differs from the frozen evaluation")
     samples = frozen["samples"]
     pages = 4 * (max(len(s["ids"]) for s in samples) + audit.STEPS)
-    if args.action == "kv":
-        pages = 2 * max(args.lengths) + 1024
+    if args.action != "distribution":
+        max_context = kv.LENGTHS[-1] if args.action == "tiling" else max(args.lengths)
+        pages = 2 * max_context + 1024
     checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     with torch.inference_mode():
         engine = LLM(str(path), max_running_req=4, cuda_graph_bs=[1, 2, 4],
@@ -131,8 +132,10 @@ def main():
             model = audit.load_reference(arm, path)
             if args.action == "distribution":
                 result = distribution_audit(engine, model, arm, samples)
-            else:
+            elif args.action == "kv":
                 result = kv.run(engine, model, arm, samples, args.lengths)
+            else:
+                result = kv.prefill_tiling(engine, model, arm, samples)
             result.update(status="COMPLETE", arm=arm, checkpoint=audit.FINAL, checkout=checkout,
                           upstream=upstream, peak_allocated_mib=torch.cuda.max_memory_allocated() / 2**20)
             label = args.action.upper()
