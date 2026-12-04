@@ -8,10 +8,6 @@ import torch
 
 from . import decoder_audit as audit
 
-LENGTHS = (128, 1024, 4096, 16384, 30720)
-DECODE = 3
-
-
 def sampling_distribution(logits):
     from flashinfer import sampling
     from minisgl.utils import is_sm90_supported
@@ -102,10 +98,15 @@ def distribution_audit(engine, model, arm, samples):
 
 
 def main():
+    from . import decoder_audit_kv as kv
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("distribution",))
+    parser.add_argument("action", choices=("distribution", "kv"))
     parser.add_argument("arm", choices=audit.ARMS)
+    parser.add_argument("--lengths", nargs="+", type=int, choices=kv.LENGTHS, default=kv.LENGTHS)
     args = parser.parse_args()
+    if args.action == "kv" and args.arm == "G0":
+        parser.error("The per-round audit uses G3a or G3b")
     from . import serving
     from minisgl.llm import LLM
 
@@ -120,16 +121,24 @@ def main():
         raise ValueError("The miniSGL revision differs from the frozen evaluation")
     samples = frozen["samples"]
     pages = 4 * (max(len(s["ids"]) for s in samples) + audit.STEPS)
+    if args.action == "kv":
+        pages = 2 * max(args.lengths) + 1024
     checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     with torch.inference_mode():
         engine = LLM(str(path), max_running_req=4, cuda_graph_bs=[1, 2, 4],
                      max_seq_len_override=audit.E["checkpoint_context_limit"], num_page_override=pages)
         try:
             model = audit.load_reference(arm, path)
-            result = distribution_audit(engine, model, arm, samples)
+            if args.action == "distribution":
+                result = distribution_audit(engine, model, arm, samples)
+            else:
+                result = kv.run(engine, model, arm, samples, args.lengths)
             result.update(status="COMPLETE", arm=arm, checkpoint=audit.FINAL, checkout=checkout,
                           upstream=upstream, peak_allocated_mib=torch.cuda.max_memory_allocated() / 2**20)
-            audit.save(audit.RUN / f"{arm}_DISTRIBUTION.json", result)
+            label = args.action.upper()
+            if args.action == "kv" and tuple(args.lengths) != kv.LENGTHS:
+                label += "_" + "_".join(map(str, args.lengths))
+            audit.save(audit.RUN / f"{arm}_{label}.json", result)
         finally:
             engine.shutdown()
 
